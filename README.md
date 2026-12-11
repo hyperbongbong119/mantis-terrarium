@@ -14,6 +14,7 @@ python3 -m http.server 8000
 - `game/` — 게임 (index.html + js + 글꼴)
 - `docs/기획서.md` — 전체 기획·밸런스·화면 구성·다음 할 일
 - `docs/에셋요청서.md` — 그림/소리를 외부에서 만들 때 넘겨줄 주문서
+- `docs/참고출처.md` — 참고한 오픈소스와 라이선스
 
 ## 고치기 쉬운 곳
 - 밸런스(가격·확률·보상): `game/js/data.js`의 `PREY`, `EGGS`, `STAGES`, `DECOR`
@@ -23,3 +24,4 @@ python3 -m http.server 8000
 ## 라이선스
 - 글꼴: 갈무리(Galmuri) — SIL Open Font License 1.1 (`game/assets/Galmuri-OFL.md`)
 - 나머지 그림·소리는 코드로 직접 생성
+- 그림 기법·연출 참고: [Codixel](https://github.com/mankidev/codixel) (MIT), [pixelfx](https://github.com/patch-gg/pixelfx) (MIT) → 자세한 내용은 `docs/참고출처.md`

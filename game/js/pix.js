@@ -15,8 +15,37 @@ function mix(a, b, t) {
   const A = hex2rgb(a), B = hex2rgb(b);
   return rgb2hex(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t);
 }
-function dark(h, f) { return mix(h, '#1a1226', f); }
-function light(h, f) { return mix(h, '#fffbe8', f); }
+// 색상환 이동 램프 (Codixel hueRamp 아이디어, MIT): 어두울수록 파랑·보라 쪽으로, 밝을수록 따뜻한 노랑 쪽으로,
+// 양 끝에선 채도를 조금 낮춰요. 그냥 검정/흰색을 섞는 것보다 훨씬 '그림' 같은 그림자가 나와요.
+function rgb2hsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const M = Math.max(r, g, b), m = Math.min(r, g, b), d = M - m, l = (M + m) / 2;
+  if (!d) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = M === r ? ((g - b) / d) % 6 : M === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
+}
+function hsl2hex(h, s, l) {
+  h = (((h % 360) + 360) % 360) / 60;
+  const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h % 2) - 1)), m = l - c / 2;
+  const [r, g, b] = h < 1 ? [c, x, 0] : h < 2 ? [x, c, 0] : h < 3 ? [0, c, x] : h < 4 ? [0, x, c] : h < 5 ? [x, 0, c] : [c, 0, x];
+  return rgb2hex((r + m) * 255, (g + m) * 255, (b + m) * 255);
+}
+function toward(h, target, amt) { const d = ((target - h + 540) % 360) - 180; return h + Math.sign(d) * Math.min(Math.abs(d), amt); }
+const SHIFT = new Map();
+function hueStep(hx, f, up) {
+  const k = hx + (up ? '+' : '-') + f;
+  let v = SHIFT.get(k);
+  if (v !== undefined) return v;
+  const [h, s, l] = rgb2hsl(...hex2rgb(hx));
+  const amt = (s < 0.08 ? 0 : 38) * f; // 회색은 색상 이동 안 함
+  if (up) v = hsl2hex(toward(h, 55, amt), s * (1 - 0.25 * f), l + (0.97 - l) * f * 0.95);
+  else v = hsl2hex(toward(h, 250, amt), Math.min(1, s * (1 - 0.2 * f) + 0.06 * f), l * (1 - f * 0.92) + 0.05 * f);
+  SHIFT.set(k, v);
+  return v;
+}
+function dark(h, f) { return hueStep(h, f, false); }
+function light(h, f) { return hueStep(h, f, true); }
 const U32 = new Map();
 function u32(h, a = 255) {
   const k = h + a;
@@ -28,11 +57,29 @@ function u32(h, a = 255) {
   }
   return v;
 }
-function outlineOf(c) {
-  // 이웃 색을 어둡게 + 보랏빛 → 셀아웃라인
+const OUTC = new Map();
+function outlineOf(c, lit) {
+  // 셀아웃(selout, Codixel 아이디어): 그림자 쪽은 짙은 보랏빛, 빛 받는 쪽(왼쪽 위)은 이웃 색의 덜 어두운 톤
+  const k = c * 2 + (lit ? 1 : 0);
+  let v = OUTC.get(k);
+  if (v !== undefined) return v;
   const r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
-  const R = r * 0.32 + 14, G = g * 0.3 + 10, B = b * 0.34 + 24;
-  return ((255 << 24) | ((B | 0) << 16) | ((G | 0) << 8) | (R | 0)) >>> 0;
+  const R = lit ? r * 0.55 + 10 : r * 0.3 + 14, G = lit ? g * 0.52 + 8 : g * 0.28 + 10, B = lit ? b * 0.5 + 22 : b * 0.34 + 26;
+  v = ((255 << 24) | ((B | 0) << 16) | ((G | 0) << 8) | (R | 0)) >>> 0;
+  if (OUTC.size > 4000) OUTC.clear();
+  OUTC.set(k, v);
+  return v;
+}
+// 테두리 빛(rim light): 빛 쪽 가장자리 픽셀을 한 단계 밝게
+const RIMC = new Map();
+function rimOf(c) {
+  let v = RIMC.get(c);
+  if (v !== undefined) return v;
+  const r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255;
+  v = u32(light(rgb2hex(r, g, b), 0.22));
+  if (RIMC.size > 4000) RIMC.clear();
+  RIMC.set(c, v);
+  return v;
 }
 
 // ---------- 버퍼 ----------
@@ -131,13 +178,21 @@ class PixBuf {
       for (let x = x0; x <= x1; x++) {
         const i = y * w + x;
         if (s[i] !== 0) continue;
-        let n = 0;
-        if (x > 0 && s[i - 1]) n = s[i - 1];
-        else if (x < w - 1 && s[i + 1]) n = s[i + 1];
-        else if (y > 0 && s[i - w]) n = s[i - w];
-        else if (y < h - 1 && s[i + w]) n = s[i + w];
-        if (n && (n >>> 24) > 200) d[i] = outlineOf(n);
+        // 오른쪽/아래에 몸이 있으면 이 픽셀은 빛 쪽(왼쪽 위) 테두리
+        const R = x < w - 1 ? s[i + 1] : 0, D = y < h - 1 ? s[i + w] : 0, L = x > 0 ? s[i - 1] : 0, U = y > 0 ? s[i - w] : 0;
+        const n = R || D || L || U;
+        if (n && (n >>> 24) > 200) d[i] = outlineOf(n, (R || D) && !L && !U);
       }
+    }
+  }
+  // 빛이 왼쪽 위에서 올 때, 위·왼쪽이 비어 있고 오른쪽·아래가 차 있는 가장자리 픽셀을 밝게 (두께 1px 선은 건너뜀)
+  rim(x0 = 0, y0 = 0, x1 = this.w - 1, y1 = this.h - 1) {
+    const w = this.w, s = this.d.slice(), d = this.d;
+    x0 = Math.max(1, x0); y0 = Math.max(1, y0); x1 = Math.min(w - 2, x1); y1 = Math.min(this.h - 2, y1);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const i = y * w + x, c = s[i];
+      if (!c || (c >>> 24) < 250) continue;
+      if ((!s[i - w] || !s[i - 1]) && s[i + 1] && s[i + w] && s[i + w + 1]) d[i] = rimOf(c);
     }
   }
   toCanvas(cv) {
@@ -636,6 +691,7 @@ function portrait(sp, opts = {}) {
   o.ox = W / 2 + (150 - (x0 + x1) / 2) * f;
   o.oy = H / 2 + (170 - (y0 + y1) / 2) * f;
   drawMantis(B, sp, o);
+  if (!o.silhouette) B.rim();
   B.outline();
   const url = B.toCanvas().toDataURL();
   PORTRAITS.set(key, url);

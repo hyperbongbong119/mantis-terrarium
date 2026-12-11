@@ -26,16 +26,33 @@ const THEME_PAL = {
 };
 
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-function ditherGrad(B, x0, y0, x1, y1, cA, cB, steps = 6) {
+// 띠 그라데이션 (Codixel band 아이디어, MIT): 색 띠는 평평하게 칠하고,
+// 두 띠가 만나는 얇은 줄(edge px)에만 디더를 넣어요. 화면 전체에 체크무늬가 깔리지 않아 훨씬 깔끔해요.
+function ditherGrad(B, x0, y0, x1, y1, cA, cB, steps = 6, edge = 3) {
   const cols = Array.from({ length: steps + 1 }, (_, i) => u32(mix(cA, cB, i / steps)));
+  const bandH = (y1 - y0) / steps;
   for (let y = y0; y < y1; y++) {
-    const t = (y - y0) / (y1 - y0) * steps;
-    const lo = Math.floor(t), fr = t - lo;
+    const t = (y - y0) / bandH, lo = Math.min(steps - 1, Math.floor(t));
+    const intoNext = (lo + 1) * bandH - (y - y0); // 다음 띠까지 남은 줄 수
+    const fr = intoNext <= edge ? 1 - (intoNext - 0.5) / (edge + 1) : 0; // 경계 근처에서만 0→1
     for (let x = x0; x < x1; x++) {
       const th = (BAYER[(y & 3) * 4 + (x & 3)] + 0.5) / 16;
-      B.d[y * B.w + x] = cols[Math.min(steps, fr > th ? lo + 1 : lo)];
+      B.d[y * B.w + x] = cols[fr > th ? lo + 1 : lo];
     }
   }
+}
+
+// 흔들리는 풀 (Codixel grass 아이디어): 자리·높이는 정해 두고, 끝만 바람에 흔들어요
+function grassTufts(theme) {
+  const r = rng(hashStr(theme + 'grass')), P = THEME_PAL[theme] || THEME_PAL.forest, out = [];
+  const base = theme === 'desert' ? '#b8a060' : P.leaf, tip = theme === 'desert' ? '#e8d090' : P.leaf2;
+  for (let i = 0; i < 26; i++) {
+    const x = 10 + r() * (SW - 20);
+    if (x > 226 && x < 250) continue; // 연못 자리 비우기
+    const n = 2 + Math.floor(r() * 3);
+    for (let k = 0; k < n; k++) out.push({ x: x + (k - n / 2) * 1.6, h: 4 + r() * 6, lean: (r() - 0.5) * 3, ph: r() * 6.28, base: u32(dark(base, 0.12)), mid: u32(base), tip: u32(tip) });
+  }
+  return out;
 }
 
 // 배경(정적) 만들기 → canvas
@@ -77,7 +94,13 @@ function buildBackground(theme, decor) {
       const x = 20 + i * 55 + r() * 20, y = 110 + r() * 40, a = -1.2 + r() * 0.8;
       const col = u32(i % 2 ? P.near : dark(P.leaf, 0.2));
       B.ellipse(x, y, 30, 11, a, col);
-      B.line(x - Math.cos(a) * 28, y - Math.sin(a) * 28, x + Math.cos(a) * 28, y + Math.sin(a) * 28, u32(dark(P.near, 0.3)));
+      const vein = u32(dark(P.near, 0.3)), ca = Math.cos(a), sa = Math.sin(a);
+      B.line(x - ca * 28, y - sa * 28, x + ca * 28, y + sa * 28, vein);
+      // 곁맥: 가운데 잎맥에서 비스듬히 뻗는 잎맥 (Codixel leaf 아이디어)
+      for (let k = -3; k <= 3; k++) {
+        const px = x + ca * k * 7, py = y + sa * k * 7, w = 9 * (1 - Math.abs(k) / 4.2);
+        for (const sd of [-1, 1]) B.line(px, py, px + ca * w * 0.6 - sa * sd * w, py + sa * w * 0.6 + ca * sd * w, vein);
+      }
     }
   }
   if (theme === 'flower') {
@@ -176,6 +199,7 @@ function drawFern(B, x, y, P) {
       B.ellipse(px + Math.cos(a - 1.2) * sz * 0.7, py + Math.sin(a - 1.2) * sz * 0.7, sz * 0.7, 1.1, a - 1.2, u32(P.leaf));
       B.ellipse(px + Math.cos(a + 1.2) * sz * 0.7, py + Math.sin(a + 1.2) * sz * 0.7, sz * 0.7, 1.1, a + 1.2, u32(P.leaf2));
     }
+    B.line(x, y, ex, ey, u32(light(P.leaf2, 0.25))); // 밝은 가운데 줄기
   }
 }
 function drawPond(B, x, y) {

@@ -83,7 +83,9 @@ const AU = {
       case 'legend': [523, 659, 784, 1046, 784, 1046, 1318, 1568].forEach((f, i) => this.tone(f, 0.25, 'square', 0.05, i * 0.09)); break;
       case 'buy': this.tone(700, 0.06, 'square', 0.05); this.tone(1050, 0.1, 'square', 0.05, 0.06); break;
       case 'no': this.tone(200, 0.15, 'square', 0.05); break;
-      case 'wow': this.tone(300, 0.3, 'sawtooth', 0.04, 0, 500); break;
+      case 'wow': this.tone(300, 0.3, 'sawtooth', 0.04, 0, 500); this.tone(90, 0.2, 'sine', 0.12, 0, -30); break;
+      case 'tick': this.tone(1568 + Math.random() * 200, 0.03, 'square', 0.022); break;
+      case 'thud': this.tone(110, 0.12, 'sine', 0.16, 0, -50); this.noise(0.05, 0.07, 700); break;
     }
   },
   startMusic() {
@@ -142,7 +144,7 @@ let night = false;
 function isNight() { const h = new Date().getHours(); return h >= 20 || h < 6; }
 
 // ---------- 런타임 ----------
-const G = { t: 0, prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60 };
+const G = { t: 0, prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60, shake: 0, hitstop: 0, flash: 0, amb: null };
 let M = null; // 사마귀 런타임
 function resetMantis() {
   M = { surf: 1, t: 110, flip: 1, state: 'idle', st: 0, walk: 0, walking: false, strike: 0, hold: 0, groom: 0, drink: 0, display: 0, headTurn: 0, headAng: 0,
@@ -177,6 +179,24 @@ function fxText(x, y, text, color = '#ffd23a') { G.fx.push({ k: 'text', x, y, vy
 function fxBurst(x, y, n, colors, spd = 40) {
   for (let i = 0; i < n; i++) { const a = rand(0, Math.PI * 2), v = rand(spd * 0.3, spd); G.fx.push({ k: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 10, life: rand(0.4, 0.9), c: pick(colors), g: 40 }); }
 }
+// --- pixelfx 아이디어(MIT)로 만든 연출: 빛 입자, 퍼지는 고리, 물결, 색종이, 빛기둥, 느낌표, 멈칫(hit-stop) ---
+function fxGlow(x, y, n, colors, spd = 30, life = 0.8, up = -10) {
+  for (let i = 0; i < n; i++) { const a = rand(0, Math.PI * 2), v = rand(spd * 0.2, spd); G.fx.push({ k: 'glow', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v + up, life: rand(life * 0.5, life), max: life, c: pick(colors), g: 0, drag: 0.94 }); }
+}
+function fxRing(x, y, c = '#ffffff', r1 = 16, life = 0.35) { G.fx.push({ k: 'ring', x, y, r: 1, r1, life, max: life, c }); }
+function fxRipple(x, y, w = 10, c = '#d8f4ff') { G.fx.push({ k: 'ripple', x, y, w, life: 0.9, max: 0.9, c }); }
+function fxConfetti(x, y, n = 30) {
+  const cols = ['#ff6a8a', '#ffd23a', '#6ad0ff', '#8af06a', '#c08aff', '#ffffff'];
+  for (let i = 0; i < n; i++) { const a = rand(-Math.PI * 0.9, -Math.PI * 0.1), v = rand(50, 110); G.fx.push({ k: 'confetti', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(1.4, 2.4), c: pick(cols), g: 90, drag: 0.97, spin: rand(0, 6), w: rand(8, 16) }); }
+}
+function fxPillar(x, y, c = '#fff6c0') { G.fx.push({ k: 'pillar', x, y, life: 1.6, max: 1.6, c }); }
+function fxBang(x, y) { G.fx.push({ k: 'bang', x, y, life: 1.1, max: 1.1 }); }
+function hitStop(t = 0.08, shake = 1.5) { G.hitstop = Math.max(G.hitstop, t); G.shake = Math.max(G.shake, shake); }
+function coinFly(x, y, n) {
+  const rc = cv.getBoundingClientRect(), pr = $('#coinPill').getBoundingClientRect();
+  const tx = clamp((pr.left + pr.width * 0.25 - rc.left) / rc.width * SW, 0, SW), ty = (pr.top + pr.height / 2 - rc.top) / rc.height * SH;
+  for (let i = 0; i < Math.min(5, n); i++) G.fx.push({ k: 'coinfly', x: x + rand(-4, 4), y: y + rand(-4, 4), sx: x, sy: y, tx, ty, life: 0.75 + i * 0.07, max: 0.75 + i * 0.07, vx: rand(-40, 40), vy: rand(-50, -20) });
+}
 function bumpPill(id) { const el = $(id); el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
 
 // ---------- 하트/동전 ----------
@@ -188,6 +208,7 @@ function collectHeart(h) {
   h.dead = true; addCoins(h.v, h.x, h.y); AU.sfx('coin');
   S.totalHearts++; mission('hearts', 1);
   fxBurst(h.x, h.y, 6, ['#ff8ab0', '#ffd23a', '#ffffff'], 30);
+  fxRing(h.x, h.y, '#ffd0e0', 9, 0.25); coinFly(h.x, h.y, Math.max(1, h.v));
 }
 function addCoins(n, x, y) {
   S.coins += n; if (x !== undefined) fxText(x, y, '+' + n);
@@ -356,8 +377,9 @@ function updateMantis(dt) {
     case 'strike': {
       M.walking = false;
       const st = M.st;
-      M.strike = st < 0.08 ? st / 0.08 : st < 0.18 ? 1 : Math.max(0, 1 - (st - 0.18) / 0.22);
-      if (st >= 0.08 && !M.resolved) {
+      // 웅크렸다가(예비동작) → 순식간에 뻗고 → 잠깐 멈췄다가 → 천천히 거둬요 (pixelfx act.js 타이밍 아이디어)
+      M.strike = st < 0.1 ? -0.35 * Math.sin(st / 0.1 * Math.PI / 2) : st < 0.15 ? -0.35 + 1.35 * (st - 0.1) / 0.05 : st < 0.27 ? 1 : Math.max(0, 1 - (st - 0.27) / 0.22);
+      if (st >= 0.15 && !M.resolved) {
         M.resolved = true;
         const p = M.prey;
         const ok = p && G.prey.includes(p) && Math.hypot(p.x - M.claw.x, p.y - M.claw.y) < 9 + reachPx() * 0.35 && (Math.random() < 0.78 || M.misses >= 2);
@@ -365,7 +387,9 @@ function updateMantis(dt) {
           G.prey.splice(G.prey.indexOf(p), 1);
           M.held = p.type; M.misses = 0;
           const pr = PREY_BY_ID[p.type];
-          M.eatDur = 2.6 + pr.full / 12; fxBurst(M.claw.x, M.claw.y, 6, ['#ffffff', '#ffe070'], 30);
+          M.eatDur = 2.6 + pr.full / 12; fxBurst(M.claw.x, M.claw.y, 8, ['#ffffff', '#ffe070'], 36);
+          hitStop(0.07 + pr.full / 300, 1 + pr.full / 12); AU.sfx('thud'); G.flash = 0.12; fxRing(M.claw.x, M.claw.y, '#fffbe0', 10 + pr.full, 0.22);
+          fxGlow(M.claw.x, M.claw.y, 5, ['#fff6b0', '#ffffff'], 26, 0.5, 0);
           if (pr.id === 'moth' || pr.id === 'hopper') mission('catchBig', 1);
         } else {
           M.misses++; AU.sfx('miss');
@@ -373,7 +397,7 @@ function updateMantis(dt) {
           if (Math.random() < 0.6) say(pick(['놓쳤다!', '앗!', '다시!']), 1.2);
         }
       }
-      if (st > 0.4) { M.resolved = false; M.strike = 0; setState(M.held ? 'eat' : 'hunt'); if (M.held) AU.sfx('munch'); }
+      if (st > 0.52) { M.resolved = false; M.strike = 0; setState(M.held ? 'eat' : 'hunt'); if (M.held) AU.sfx('munch'); }
       break;
     }
     case 'eat': {
@@ -463,6 +487,9 @@ function doMolt() {
   const bonus = 15 * r.stage;
   addCoins(bonus, pos.x, pos.y - 30);
   fxBurst(pos.x, pos.y - 14, 30, ['#ffffff', '#fff0a0', '#a8f080', '#9ae0ff'], 70);
+  fxPillar(pos.x, pos.y); fxRing(pos.x, pos.y - 12, '#fff6c0', 40, 0.6); fxGlow(pos.x, pos.y - 8, 24, ['#fff6b0', '#b0ffd0', '#ffffff'], 24, 1.6, -24);
+  if (r.stage === 4) fxConfetti(pos.x, pos.y - 30, 50);
+  hitStop(0.12, 2);
   AU.sfx('molt');
   if (r.stage === 4) toast(`<b>${esc(j(r.name, '이/가'))}</b> 어른이 됐어요! 날개가 생겼어요!`, 'big', 4200);
   else toast(`탈피 성공! <b>${esc(j(r.name, '이/가'))}</b> <b>${j(STAGES[r.stage].name, '이/가')}</b> 되었어요`, 'big', 3600);
@@ -510,6 +537,7 @@ function petMantis() {
   if (['strike', 'eat', 'molt', 'lay'].includes(M.state)) return;
   if (M.taps.length >= 3 && r.stage === 4) {
     M.taps = []; setState('display'); AU.sfx('wow');
+    fxBang(M.head.x, M.head.y - mSize() * 0.2 - 8); hitStop(0.06, 2.5);
     say('깜짝!', 1.6);
     toast('깜짝! <b>위협 자세</b>예요. 날개를 펼쳐서 몸을 크게 보이게 해요', 'tip', 3000);
     return;
@@ -518,7 +546,7 @@ function petMantis() {
   if (M.petCd <= 0) {
     M.petCd = 4; r.joy = clamp(r.joy + 6, 0, 40);
     spawnHearts(1, Math.round(2 * coinMult()), M.head.x, M.head.y - 4);
-    AU.sfx('heart'); mission('pet', 1);
+    AU.sfx('heart'); mission('pet', 1); fxRing(M.head.x, M.head.y, '#ffd0e0', 12, 0.3);
     say(pick(['안녕?', '나 불렀어?', '헤헤', '빤히...', '좋아!']), 1.4);
   } else AU.sfx('click');
 }
@@ -527,7 +555,7 @@ function updateSpray(dt) {
   if (!G.spraying || G.mode !== 'spray') return;
   G.sprayT -= dt;
   const p = G.sprayPos;
-  for (let i = 0; i < 3; i++) G.fx.push({ k: 'mist', x: p.x + rand(-6, 6), y: p.y + rand(-6, 6), vx: rand(-14, 14), vy: rand(-6, 14), life: rand(0.4, 0.8), c: '#d8f0ff' });
+  for (let i = 0; i < 3; i++) G.fx.push({ k: 'mist', splash: true, x: p.x + rand(-6, 6), y: p.y + rand(-6, 6), vx: rand(-14, 14), vy: rand(-6, 14), life: rand(0.4, 0.8), c: '#d8f0ff' });
   if (G.sprayT <= 0) {
     G.sprayT = 0.16;
     AU.sfx('spray');
@@ -537,7 +565,7 @@ function updateSpray(dt) {
     // 가까운 면에 물방울
     let best = null;
     for (const i of [0, 1]) { const n = nearestOnSurf(i, p.x, p.y); n.s = i; if (!best || n.d < best.d) best = n; }
-    if (best.d < 26 && G.drops.length < 10 && Math.random() < 0.55) G.drops.push({ s: best.s, t: best.t + rand(-4, 4), size: 1, life: 45 });
+    if (best.d < 26 && G.drops.length < 10 && Math.random() < 0.55) { const dt2 = best.t + rand(-4, 4); G.drops.push({ s: best.s, t: dt2, size: 1, life: 45 }); const dp = surfPos(best.s, dt2); fxRipple(dp.x, dp.y, 6); }
     if (G.glassDrops.length < 40) G.glassDrops.push({ x: p.x + rand(-10, 10), y: p.y + rand(-8, 8), vy: 0, life: rand(6, 12), sz: Math.random() < 0.3 ? 2 : 1 });
     if (S.tut === 2 && G.drops.length) { S.tut = 3; setTimeout(() => toast('나뭇가지나 바닥에 맺힌 물방울을 사마귀가 핥아 마셔요!', 'tip', 3200), 300); }
   }
@@ -588,8 +616,14 @@ function update(dt) {
     if (f.k === 'frass') { f.vy += 200 * dt; f.y += f.vy * dt; const fl = FLOOR + 1; if (f.y >= fl) { f.dead = true; S.objs.push({ k: 'frass', x: Math.round(f.x), y: fl }); rec().clean = clamp(rec().clean - 6, 0, 100); hudDots(); } continue; }
     f.life -= dt;
     if (f.k === 'text') f.y += f.vy * dt;
-    else { f.vy += (f.g || 0) * dt; f.x += f.vx * dt; f.y += f.vy * dt; }
-    if (f.life <= 0) f.dead = true;
+    else if (f.k === 'coinfly') { const k = 1 - f.life / f.max; if (k < 0.3) { f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 160 * dt; f.sx = f.x; f.sy = f.y; } else { const e = (k - 0.3) / 0.7, ee = e * e; f.x = f.sx + (f.tx - f.sx) * ee; f.y = f.sy + (f.ty - f.sy) * ee; } }
+    else if (f.vx !== undefined) {
+      f.vy += (f.g || 0) * dt; if (f.drag) { const d = Math.pow(f.drag, dt * 60); f.vx *= d; f.vy *= d; }
+      f.x += f.vx * dt; f.y += f.vy * dt;
+      if (f.splash && f.y >= FLOOR) { f.dead = true; if (Math.random() < 0.25) fxRipple(f.x, FLOOR + 1, 4); }
+      if (f.k === 'confetti') f.spin += dt * 10;
+    }
+    if (f.life <= 0) { f.dead = true; if (f.k === 'coinfly') { bumpPill('#coinPill'); if (Math.random() < 0.5) AU.sfx('tick'); } }
   }
   G.fx = G.fx.filter(f => !f.dead);
   // 재미있는 사실
@@ -597,6 +631,7 @@ function update(dt) {
   if (G.factT <= 0) { G.factT = rand(80, 130); toast('알고 있었나요? ' + FACTS[S.seenFacts++ % FACTS.length], 'tip', 6000); }
   // 밤
   if (Math.floor(G.t) % 30 === 0 && Math.floor(G.t - dt) % 30 !== 0) night = isNight();
+  updateAmbient(dt);
   saveT += dt; if (saveT > 5) { saveT = 0; save(); }
   hudBars(md);
 }
@@ -606,9 +641,131 @@ function objPos(o) {
   if (o.k === 'skin') { const p = surfPos(o.s, o.t); return { x: p.x, y: p.y }; }
   return { x: o.x, y: o.y };
 }
+// ---------- 분위기 (pixelfx weather: god-rays, fireflies, falling-leaves 아이디어) ----------
+function ambient() {
+  if (G.amb && G.amb.theme === S.theme) return G.amb;
+  const a = G.amb = { theme: S.theme, grass: grassTufts(S.theme), motes: [], flies: [], leaves: [], leafT: rand(2, 6), pondT: 1 };
+  for (let i = 0; i < 22; i++) a.motes.push({ x: rand(20, SW - 20), y: rand(16, 190), ph: rand(0, 6.28), sp: rand(2, 5) });
+  for (let i = 0; i < 9; i++) a.flies.push({ x: rand(30, SW - 30), y: rand(40, 180), ph: rand(0, 6.28), f: rand(0.3, 0.7), bl: rand(0, 6.28) });
+  return a;
+}
+function updateAmbient(dt) {
+  const a = ambient();
+  for (const m of a.motes) { m.y -= m.sp * dt * 0.6; m.x += Math.sin(G.t * 0.7 + m.ph) * dt * 3; if (m.y < 14) { m.y = 190; m.x = rand(20, SW - 20); } }
+  for (const f of a.flies) { f.x += Math.cos(G.t * f.f + f.ph) * 9 * dt + Math.sin(G.t * 1.7 + f.ph) * 3 * dt; f.y += Math.sin(G.t * f.f * 1.3 + f.ph * 2) * 7 * dt; f.x = clamp(f.x, 14, SW - 14); f.y = clamp(f.y, 24, 186); }
+  if (S.theme !== 'desert') {
+    a.leafT -= dt;
+    if (a.leafT <= 0 && a.leaves.length < 4) {
+      a.leafT = rand(7, 16);
+      const P = THEME_PAL[S.theme], petal = S.theme === 'flower' || S.decor.flowers && Math.random() < 0.5;
+      a.leaves.push({ x: rand(30, SW - 60), y: 14, vx: rand(4, 10), ph: rand(0, 6.28), c: petal ? pick(['#ffb0d0', '#ffd8e8', '#ffffff']) : pick([P.leaf2, P.leaf, '#d8b040']), c2: petal ? '#ff8ab8' : dark(P.leaf, 0.3), land: 0 });
+    }
+  }
+  for (const l of a.leaves) {
+    if (l.land) { l.land += dt; continue; }
+    l.y += 11 * dt; l.x += (Math.sin(G.t * 2 + l.ph) * 16 + l.vx) * dt;
+    if (l.y >= FLOOR) { l.y = FLOOR; l.land = 0.01; }
+  }
+  a.leaves = a.leaves.filter(l => l.land < 6 && l.x < SW - 8);
+  if (S.decor.pond) { a.pondT -= dt; if (a.pondT <= 0) { a.pondT = rand(1.8, 3.5); fxRipple(236 + rand(-8, 8), FLOOR + 3.5 + rand(-1, 1), rand(5, 8), '#c8ecff'); } }
+}
+const grassB = new PixBuf(SW, 16), grassCv = document.createElement('canvas'); grassCv.width = SW; grassCv.height = 16;
+function drawAmbientBack() {
+  const a = ambient();
+  // 바람에 흔들리는 풀 (사마귀 뒤)
+  grassB.clear();
+  const off = FLOOR - 13; // 버퍼 원점 맞추기
+  for (const g of a.grass) {
+    const sway = Math.sin(G.t * 1.6 + g.ph + g.x * 0.05) * 1.4 + Math.sin(G.t * 3.1 + g.ph) * 0.4;
+    const tx = g.x + g.lean + sway, ty = 14 - g.h, mx = g.x + (g.lean + sway) * 0.35, my = 14 - g.h * 0.55;
+    grassB.line(g.x, 14, mx, my, g.base); grassB.line(mx, my, tx, ty, g.mid); grassB.px(tx, ty, g.tip);
+  }
+  grassCv.getContext('2d').putImageData(grassB.img, 0, 0);
+  ctx.drawImage(grassCv, 0, off);
+}
+function drawGodRays() {
+  if (night) return;
+  const a = ambient(), P = THEME_PAL[S.theme];
+  // 위에서 비스듬히 내려오는 빛줄기: 그라데이션 대신 2단계 띠 (픽셀 느낌)
+  const rays = [[70, 26], [150, 18], [262, 30]];
+  for (let i = 0; i < rays.length; i++) {
+    const [x, w] = rays[i], pul = 0.6 + 0.4 * Math.sin(G.t * 0.4 + i * 1.7);
+    for (const [ww, al] of [[w, 0.05], [w * 0.55, 0.06]]) {
+      ctx.fillStyle = `rgba(255,248,214,${al * pul})`;
+      ctx.beginPath(); ctx.moveTo(x - ww / 2, 12); ctx.lineTo(x + ww / 2, 12); ctx.lineTo(x + ww / 2 + 70, 205); ctx.lineTo(x - ww / 2 + 50, 205); ctx.fill();
+    }
+  }
+  // 빛 속의 먼지
+  for (const m of a.motes) {
+    const tw = Math.sin(G.t * 2 + m.ph);
+    if (tw < 0.1) continue;
+    ctx.fillStyle = `rgba(255,250,220,${tw * 0.55})`; ctx.fillRect(Math.round(m.x), Math.round(m.y), 1, 1);
+  }
+}
+function drawLeaves() {
+  for (const l of ambient().leaves) {
+    const fade = l.land ? clamp(1 - (l.land - 4) / 2, 0, 1) : 1, flip = Math.cos(G.t * 3 + l.ph);
+    ctx.globalAlpha = fade; const x = Math.round(l.x), y = Math.round(l.y) - 1;
+    const w = l.land ? 2 : Math.max(1, Math.round(Math.abs(flip) * 2));
+    ctx.fillStyle = l.c2; ctx.fillRect(x - w, y, w * 2 + 1, 2);
+    ctx.fillStyle = l.c; ctx.fillRect(x - w + 1, y, Math.max(1, w * 2 - 1), 1);
+  }
+  ctx.globalAlpha = 1;
+}
+function drawFireflies() {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const f of ambient().flies) {
+    const b = Math.max(0, Math.sin(G.t * 1.8 + f.bl)), x = Math.round(f.x), y = Math.round(f.y);
+    if (b < 0.05) continue;
+    ctx.fillStyle = `rgba(200,255,110,${b * 0.12})`; ctx.fillRect(x - 3, y - 1, 7, 3); ctx.fillRect(x - 1, y - 3, 3, 7);
+    ctx.fillStyle = `rgba(210,255,120,${b * 0.3})`; ctx.fillRect(x - 1, y - 1, 3, 3);
+    ctx.fillStyle = `rgba(250,255,200,${b})`; ctx.fillRect(x, y, 1, 1);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+function pxRing(cx, cy, rx, ry) {
+  const n = Math.max(10, Math.round(Math.PI * 2 * Math.max(rx, ry)));
+  for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; ctx.fillRect(Math.round(cx + Math.cos(a) * rx), Math.round(cy + Math.sin(a) * ry), 1, 1); }
+}
+function drawFxFancy() {
+  for (const f of G.fx) {
+    const k = f.max ? 1 - f.life / f.max : 0;
+    if (f.k === 'ring') { ctx.globalAlpha = clamp(f.life / f.max * 1.4, 0, 1); ctx.fillStyle = f.c; const r = 1 + (f.r1 - 1) * (1 - Math.pow(1 - k, 3)); pxRing(f.x, f.y, r, r); }
+    else if (f.k === 'ripple') { ctx.globalAlpha = clamp(f.life / f.max, 0, 0.8); ctx.fillStyle = f.c; const r = 1 + f.w * k; pxRing(f.x, f.y, r, r * 0.3); }
+    else if (f.k === 'confetti') { ctx.globalAlpha = clamp(f.life * 2, 0, 1); ctx.fillStyle = f.c; const w = Math.abs(Math.cos(f.spin)) > 0.4 ? 2 : 1; ctx.fillRect(Math.round(f.x), Math.round(f.y), w, 3 - w); }
+    else if (f.k === 'coinfly') { ctx.globalAlpha = 1; const fr = Math.floor(G.t * 12 + f.max * 10) % 4; const w = [10, 6, 2, 6][fr]; ctx.drawImage(SPR.coin, 0, 0, 10, 10, Math.round(f.x - w / 2), Math.round(f.y) - 5, w, 10); }
+    else if (f.k === 'bang') {
+      const pop = k < 0.15 ? k / 0.15 * 1.3 : k < 0.25 ? 1.3 - (k - 0.15) * 3 : 1;
+      ctx.globalAlpha = clamp(f.life * 3, 0, 1);
+      const x = Math.round(f.x), y = Math.round(f.y - k * 4), h = Math.round(9 * pop);
+      ctx.fillStyle = '#2b2118'; ctx.fillRect(x - 2, y - h - 1, 5, h + 2); ctx.fillRect(x - 2, y + 2, 5, 4);
+      ctx.fillStyle = '#ff5a3a'; ctx.fillRect(x - 1, y - h, 3, h); ctx.fillRect(x - 1, y + 3, 3, 2);
+      ctx.fillStyle = '#ffd0a0'; ctx.fillRect(x - 1, y - h, 1, Math.max(1, h - 3));
+    }
+  }
+  ctx.globalAlpha = 1;
+  // 빛 레이어: 더하기 합성 (pixelfx light buffer 아이디어)
+  ctx.globalCompositeOperation = 'lighter';
+  for (const f of G.fx) {
+    if (f.k === 'glow') {
+      const a = clamp(f.life / f.max * 1.5, 0, 1), x = Math.round(f.x), y = Math.round(f.y);
+      ctx.fillStyle = f.c; ctx.globalAlpha = a * 0.25; ctx.fillRect(x - 1, y - 1, 3, 3); ctx.globalAlpha = a; ctx.fillRect(x, y, 1, 1);
+    } else if (f.k === 'pillar') {
+      const k = 1 - f.life / f.max, a = Math.sin(clamp(k, 0, 1) * Math.PI), x = Math.round(f.x), w = Math.round(6 + 10 * a);
+      ctx.fillStyle = f.c;
+      ctx.globalAlpha = a * 0.22; ctx.fillRect(x - w, 12, w * 2, f.y - 12);
+      ctx.globalAlpha = a * 0.3; ctx.fillRect(x - Math.round(w / 2), 12, w, f.y - 12);
+      ctx.globalAlpha = a * 0.25; ctx.beginPath(); ctx.ellipse(x, f.y, w * 1.6, 3, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
 function render() {
   const sp = spec(), r = rec();
+  ctx.save();
+  if (G.shake > 0.05) ctx.translate(Math.round(rand(-G.shake, G.shake)), Math.round(rand(-G.shake, G.shake) * 0.6));
   ctx.drawImage(bgFor(S.theme, S.decor), 0, 0);
+  drawAmbientBack();
   // 그림자
   const pos = mPos();
   if (M.surf === 0) { ctx.fillStyle = 'rgba(30,20,10,0.22)'; ctx.beginPath(); ctx.ellipse(Math.round(M.body.x || pos.x), FLOOR + 1, mSize() * 0.34, 2.2, 0, 0, Math.PI * 2); ctx.fill(); }
@@ -632,6 +789,7 @@ function render() {
   M.head = res.head; M.claw = res.claw; M.body = res.body;
   // 먹이
   for (const p of G.prey) drawPrey(dyn, p.type, p.x, p.y, p.t, p.flip);
+  dyn.rim(6, 12, SW - 7, 204);
   dyn.outline(6, 12, SW - 7, 204);
   dynCtx.putImageData(dyn.img, 0, 0);
   ctx.drawImage(dynCv, 0, 0);
@@ -643,6 +801,8 @@ function render() {
     else if (f.k === 'frass') { ctx.fillStyle = '#4a3424'; ctx.fillRect(Math.round(f.x), Math.round(f.y), 2, 2); }
   }
   ctx.globalAlpha = 1;
+  drawLeaves();
+  drawFxFancy();
   // 반짝/금속 반짝이
   if ((r.shiny && r.showShiny) || sp.f.includes('metallic')) {
     if (Math.random() < 0.25) G.fx.push({ k: 'spark', x: M.body.x + rand(-mSize() * 0.4, mSize() * 0.3), y: M.body.y + rand(-mSize() * 0.3, 6), vx: 0, vy: -4, life: 0.5, c: r.shiny ? '#fff4a0' : '#b0fff0' });
@@ -659,6 +819,8 @@ function render() {
   if (M.say) drawBubble(M.say.text, M.head.x, M.head.y - mSize() * 0.12 - 10);
   if (M.state === 'molt') { ctx.fillStyle = `rgba(255,255,240,${clamp((M.st - 2.6) * 1.6, 0, 0.9)})`; ctx.fillRect(0, 0, SW, SH); }
 
+  drawGodRays();
+  if (G.flash > 0) { ctx.fillStyle = `rgba(255,255,240,${G.flash * 1.6})`; ctx.fillRect(0, 0, SW, SH); }
   // 전경: 유리 반사 + 더러움
   ctx.fillStyle = 'rgba(255,255,255,0.07)';
   ctx.beginPath(); ctx.moveTo(40, 12); ctx.lineTo(70, 12); ctx.lineTo(20, 205); ctx.lineTo(6, 205); ctx.lineTo(6, 140); ctx.fill();
@@ -670,8 +832,8 @@ function render() {
     ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = '#4a5aa0'; ctx.fillRect(0, 0, SW, SH);
     ctx.globalCompositeOperation = 'lighter';
     if (S.decor.mushroom) { const a = 0.18 + Math.sin(G.t * 2) * 0.06; const gr = ctx.createRadialGradient(84, 186, 1, 84, 186, 24); gr.addColorStop(0, `rgba(90,230,210,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(56, 160, 56, 40); }
-    for (let i = 0; i < 6; i++) { const x = (Math.sin(G.t * 0.3 + i * 2.1) * 0.5 + 0.5) * 340 + 20, y = 40 + (Math.sin(G.t * 0.5 + i) * 0.5 + 0.5) * 130; const a = Math.max(0, Math.sin(G.t * 2 + i * 1.7)); ctx.fillStyle = `rgba(220,255,120,${a * 0.8})`; ctx.fillRect(Math.round(x), Math.round(y), 1, 1); ctx.fillStyle = `rgba(220,255,120,${a * 0.2})`; ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3); }
     ctx.globalCompositeOperation = 'source-over';
+    drawFireflies();
   }
   if (S.decor.lights) {
     ctx.globalCompositeOperation = night ? 'lighter' : 'source-over';
@@ -680,6 +842,7 @@ function render() {
   }
   // 분무기 커서
   if (G.mode === 'spray' && G.sprayPos && G.spraying) { ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.strokeRect(Math.round(G.sprayPos.x) - 6.5, Math.round(G.sprayPos.y) - 6.5, 13, 13); }
+  ctx.restore();
 }
 function drawOothecaSmall(B, x, y) {
   B.ellipse(x, y, 4, 5.5, 0, u32('#8a6440')); B.ellipse(x - 0.5, y - 0.5, 3.4, 4.8, 0, u32('#c8a070'));
@@ -872,7 +1035,7 @@ function startOpen(eggId, free) {
   else if (!spend(egg.price)) return;
   hud();
   const sp = rollSpecies(egg), shiny = Math.random() < SHINY_CHANCE;
-  opening = { egg, sp, shiny, taps: 0, t: 0, shake: 0, raf: 0 };
+  opening = { egg, sp, shiny, taps: 0, t: 0, shake: 0, raf: 0, parts: [] };
   mission('egg', 1);
   modalKind = 'opening'; $('#closeBtn').style.visibility = 'hidden';
   body.innerHTML = `<div class="open"><h2>${egg.ko}</h2><p class="sub">알집을 <b>톡톡톡</b> 세 번 두드려서 열어요!</p><canvas id="eggCv" width="96" height="96"></canvas><p id="tapHint" class="sub">0 / 3</p></div>`;
@@ -892,6 +1055,16 @@ function startOpen(eggId, free) {
       ectx.globalAlpha = a; ectx.fillStyle = g; ectx.fillRect(0, 0, 96, 96); ectx.globalAlpha = 1;
     }
     ectx.putImageData(B.img, 0, 0); // 배경 위에 덮지 않도록 다시 그림
+    // 금 사이로 새어 나오는 빛 조각 (pixelfx spawn/egg-hatch 아이디어)
+    for (const q of opening.parts) { q.vy += 0.12; q.x += q.vx; q.y += q.vy; q.l -= 1 / 60; }
+    opening.parts = opening.parts.filter(q => q.l > 0);
+    for (const q of opening.parts) { ectx.globalAlpha = Math.min(1, q.l * 2); ectx.fillStyle = q.c; ectx.fillRect(Math.round(q.x), Math.round(q.y), q.s, q.s); }
+    ectx.globalAlpha = 1;
+    if (opening.taps >= 2) { // 위로 솟는 빛줄기
+      const a = 0.2 + 0.15 * Math.sin(opening.t * 10);
+      ectx.globalCompositeOperation = 'lighter'; ectx.fillStyle = glowCol; ectx.globalAlpha = a; ectx.fillRect(45, 0, 6, 40); ectx.globalAlpha = a * 0.5; ectx.fillRect(41, 0, 14, 36);
+      ectx.globalAlpha = 1; ectx.globalCompositeOperation = 'source-over';
+    }
     if (cr >= 1) { ectx.globalCompositeOperation = 'destination-over'; const g = ectx.createRadialGradient(48, 50, 4, 48, 50, 48); g.addColorStop(0, cr >= 2 ? glowCol : '#ffffff'); g.addColorStop(1, 'rgba(255,255,255,0)'); ectx.globalAlpha = 0.5; ectx.fillStyle = g; ectx.fillRect(0, 0, 96, 96); ectx.globalAlpha = 1; ectx.globalCompositeOperation = 'source-over'; }
     if (modalKind === 'opening') opening.raf = requestAnimationFrame(drawEgg);
   };
@@ -899,6 +1072,7 @@ function startOpen(eggId, free) {
   ec.addEventListener('pointerdown', () => {
     if (opening.taps >= 3) return;
     opening.taps++; opening.shake = 1;
+    for (let i = 0; i < 6 + opening.taps * 5; i++) { const a = rand(-Math.PI, 0); opening.parts.push({ x: 48, y: 44, vx: Math.cos(a) * rand(0.6, 2), vy: Math.sin(a) * rand(1, 2.6), l: rand(0.5, 1), c: pick(['#ffffff', glowCol, '#fff0a0']), s: pick([1, 1, 2]) }); }
     AU.sfx('crack');
     $('#tapHint').textContent = `${opening.taps} / 3`;
     if (opening.taps >= 3) setTimeout(reveal, 450);
@@ -921,12 +1095,12 @@ function reveal() {
   const isActive = S.active === sp.id;
   body.innerHTML = `<div class="reveal">
     ${isNew ? '<span class="badge">NEW! 새로운 사마귀</span>' : ''}${shiny ? '<span class="badge shiny">반짝 변이!</span>' : ''}${extra}
-    <div class="rcard" style="--rc:${R.color};--rg:${R.glow}"><div class="in">
+    <div class="rays" style="--rg:${shiny ? '#ffe9a0' : R.glow}"><div class="rcard" style="--rc:${R.color};--rg:${R.glow}"><div class="in">
       <img class="px" src="${portrait(sp, { shiny, w: 160, h: 110 })}" alt="${esc(sp.ko)}">
       <h2 style="margin-top:8px">${esc(sp.ko)}</h2>
       <p class="sub" style="margin:0"><i>${esc(sp.sci)}</i></p>
       <p class="sub" style="margin:4px 0 0"><b style="color:${R.color}">${'★'.repeat(sp.r)} ${R.name}</b> · ${esc(sp.region)} · ${esc(sp.cm)}cm</p>
-    </div></div>
+    </div></div></div>
     <div class="fact">${esc(sp.fact)}</div>
     <p class="sub" style="margin:0">알집에서 막 태어난 <b>1령 아기</b>예요. 키우면 그림처럼 자라요!</p>
     <div class="row" style="justify-content:center">
@@ -934,7 +1108,21 @@ function reveal() {
       <button class="btn" style="--c:#c0a8f8" data-openmore="1">알집 더 열기</button>
       <button class="btn" style="--c:#f8d8a0" data-done="1">좋아요</button>
     </div></div>`;
+  if (isNew || shiny || sp.r >= 3) domConfetti(sp.r >= 4 || shiny ? 90 : 50);
   hud(); save();
+}
+// 화면 위에서 쏟아지는 색종이 (pixelfx ui/confetti 아이디어를 DOM으로)
+function domConfetti(n) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div'); box.className = 'confetti';
+  const cols = ['#ff6a8a', '#ffd23a', '#6ad0ff', '#8af06a', '#c08aff', '#ffffff'];
+  for (let i = 0; i < n; i++) {
+    const el = document.createElement('i');
+    el.style.cssText = `left:${rand(0, 100)}%;background:${pick(cols)};--x:${rand(-80, 80)}px;--r:${rand(-720, 720)}deg;--d:${rand(1.6, 3.2)}s;animation-delay:${rand(0, 0.5)}s;width:${pick([4, 6, 8])}px`;
+    box.appendChild(el);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 4000);
 }
 function activate(id) {
   if (!S.owned[id]) return;
@@ -1100,7 +1288,9 @@ window.addEventListener('resize', fit);
 let last = 0, started = false;
 function frame(ts) {
   const dt = Math.min(0.05, (ts - last) / 1000 || 0.016); last = ts;
-  if (modal.hidden || !['opening'].includes(modalKind)) update(dt);
+  G.shake = Math.max(0, G.shake - dt * 12); G.flash = Math.max(0, G.flash - dt);
+  if (G.hitstop > 0) G.hitstop -= dt; // 멈칫: 잡는 순간 아주 잠깐 시간이 멈춰요
+  else if (modal.hidden || !['opening'].includes(modalKind)) update(dt);
   render();
   requestAnimationFrame(frame);
 }
