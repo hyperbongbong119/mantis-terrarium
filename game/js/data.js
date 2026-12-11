@@ -210,19 +210,53 @@ const THEMES = [
   { id: 'tropic', ko: '열대우림', price: 300, hab: 'tropic' },
   { id: 'flower', ko: '꽃밭', price: 300, hab: 'flower' },
   { id: 'desert', ko: '사막', price: 300, hab: 'desert' },
+  // 그림 배경 테마 (받은 풍경 에셋). base = 낙엽 색·나뭇가지 색을 빌려 올 기본 테마
+  { id: 'moss', ko: '이끼 숲', price: 450, hab: 'forest', base: 'forest', painted: true },
+  { id: 'spring', ko: '봄 테라리움', price: 500, hab: 'flower', base: 'flower', painted: true },
+  { id: 'summer', ko: '여름 들판', price: 500, hab: 'flower', base: 'forest', painted: true },
+  { id: 'autumn', ko: '가을 단풍', price: 500, hab: 'forest', base: 'forest', painted: true, leaves: ['#e8582a', '#f0a030', '#c83a1a'] },
+  { id: 'winter', ko: '겨울 서리', price: 500, hab: 'forest', base: 'forest', painted: true, snow: true },
+  { id: 'savanna', ko: '사바나', price: 550, hab: 'desert', base: 'desert', painted: true },
+  { id: 'orchidwood', ko: '난초 숲', price: 600, hab: 'flower', base: 'tropic', painted: true },
+  { id: 'bamboo', ko: '대나무 숲', price: 600, hab: 'tropic', base: 'tropic', painted: true },
+  { id: 'stream', ko: '시냇가', price: 650, hab: 'forest', base: 'tropic', painted: true },
+  { id: 'rainforest', ko: '비 오는 밀림', price: 700, hab: 'tropic', base: 'tropic', painted: true, rain: true },
+  { id: 'cave', ko: '나무 동굴', price: 700, hab: 'forest', base: 'forest', painted: true },
+  { id: 'moonlit', ko: '달밤 숲', price: 800, hab: 'forest', base: 'forest', painted: true, dark: true },
 ];
 
-// 장식품
+// 장식품 (art: 'proc' = 코드 그림, 나머지는 받은 픽셀 스프라이트)
 const DECOR = [
   { id: 'moss', ko: '폭신 이끼', price: 30 },
+  { id: 'clover', ko: '클로버', price: 35 },
   { id: 'rocks', ko: '조약돌', price: 40 },
+  { id: 'lichen', ko: '꼬마 지의류', price: 45 },
+  { id: 'leafpile', ko: '낙엽 더미', price: 50 },
   { id: 'fern', ko: '고사리', price: 60 },
   { id: 'succulent', ko: '다육이', price: 70 },
+  { id: 'airplant', ko: '틸란드시아', price: 80 },
+  { id: 'cactus', ko: '꼬마 선인장', price: 85 },
   { id: 'flowers', ko: '들꽃', price: 90 },
+  { id: 'fossil', ko: '화석 돌', price: 95 },
   { id: 'pond', ko: '작은 물그릇', price: 100 },
+  { id: 'agate', ko: '무지개 마노', price: 110 },
+  { id: 'bromeliad', ko: '브로멜리아드', price: 120 },
+  { id: 'coconut', ko: '코코넛 집', price: 130 },
   { id: 'mushroom', ko: '빛나는 버섯', price: 140 },
+  { id: 'pothos', ko: '스킨답서스', price: 150 },
+  { id: 'driftwood', ko: '하얀 유목', price: 160 },
+  { id: 'pampas', ko: '억새', price: 160 },
+  { id: 'slatecave', ko: '돌 동굴', price: 170 },
   { id: 'orchidplant', ko: '난초 화분', price: 180 },
+  { id: 'corkhide', ko: '코르크 은신처', price: 190 },
+  { id: 'logbridge', ko: '통나무 다리', price: 200 },
+  { id: 'mosspond', ko: '이끼 꽃밭', price: 210 },
   { id: 'lights', ko: '반딧불 조명', price: 220 },
+  { id: 'ivy', ko: '늘어진 아이비', price: 230 },
+  { id: 'orchidcork', ko: '착생 난초', price: 250 },
+  { id: 'bridge', ko: '나무 다리', price: 260 },
+  { id: 'stump', ko: '버섯 그루터기', price: 280 },
+  { id: 'waterfall', ko: '이끼 폭포', price: 350 },
 ];
 
 // 알집(뽑기)
@@ -242,6 +276,7 @@ const MISSION_POOL = [
   { id: 'catchBig', text: '나방이나 메뚜기 {n}번 잡기', n: [1, 2], reward: 40 },
   { id: 'egg', text: '알집 {n}번 열기', n: [1, 2], reward: 50 },
   { id: 'drink', text: '사마귀가 물 {n}번 마시기', n: [2, 4], reward: 20 },
+  { id: 'photo', text: '먹거나 위협할 때 사진 {n}장 찍기', n: [1, 2], reward: 25 },
 ];
 
 const FACTS = [

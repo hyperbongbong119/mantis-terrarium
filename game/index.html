@@ -114,6 +114,14 @@ img.px,canvas{image-rendering:pixelated;image-rendering:crisp-edges}
 .tabs button.on{background:var(--leaf);font-weight:700}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
 .card{position:relative;display:flex;flex-direction:column;align-items:stretch;gap:4px;background:#fffaf0;border:3px solid var(--ink);border-radius:8px;padding:6px;text-align:left;box-shadow:0 3px 0 rgba(0,0,0,.2)}
+.spr{display:inline-block;flex:none;background-image:url(assets/sprites.png);background-repeat:no-repeat;image-rendering:pixelated;vertical-align:middle}
+.sprbox{display:grid;place-items:center}
+.btn .spr{margin-right:4px}
+a.btn{text-decoration:none;color:var(--ink)}
+.photos .pic{aspect-ratio:16/9;object-fit:cover}
+.polaroid{background:#fff;border:3px solid var(--ink);border-radius:6px;padding:10px 10px 14px;box-shadow:0 4px 0 rgba(0,0,0,.2);display:flex;flex-direction:column;gap:4px;margin:4px auto 12px;max-width:560px;transform:rotate(-1deg)}
+.polaroid img{width:100%;image-rendering:pixelated;border:2px solid var(--ink)}
+.arr-tip{align-self:center;font-size:13px;color:var(--ink2);padding:0 8px;max-width:340px}
 .card .pic{background:#dbe8c8;border:2px solid var(--ink);border-radius:5px;width:100%;aspect-ratio:4/3;object-fit:contain}
 .card b{font-size:15px;line-height:1.2}
 .card small{font-size:13px;color:var(--ink2)}
@@ -195,6 +203,7 @@ input[type=text]{font:inherit;font-size:18px;padding:8px 10px;border:3px solid v
     <div class="pills">
       <button class="pill coin" id="coinPill" aria-label="동전"><img class="px" data-icon="coin" alt=""><b id="coinTxt">0</b></button>
       <button class="pill ticket" id="ticketPill" aria-label="무료 알집"><img class="px" data-icon="egg" alt=""><b id="ticketTxt">0</b></button>
+      <button class="iconbtn" id="camBtn" aria-label="사진 찍기" title="사진 찍기"><img class="px" data-icon="camera" alt=""></button>
       <button class="iconbtn" id="soundBtn" aria-label="소리 켜기/끄기"><img class="px" data-icon="sound" alt=""></button>
       <button class="iconbtn" id="helpBtn" aria-label="도움말">?</button>
     </div>
@@ -241,6 +250,7 @@ input[type=text]{font:inherit;font-size:18px;padding:8px 10px;border:3px solid v
 <div class="intro" id="intro" hidden><div class="box" id="introBox"></div></div>
 
 <script src="js/data.js"></script>
+<script src="js/sprites.js"></script>
 <script src="js/pix.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/game.js"></script>

@@ -24,7 +24,7 @@ SPECIES.forEach((sp, i) => { sp.grp = i < 6 ? 'korea' : i < 22 ? 'asia' : i < 40
 let S = null;
 function freshState() {
   return { v: 1, coins: 40, tickets: 0, owned: {}, active: null, theme: 'forest', themes: ['forest'], decor: {}, decorOwned: {},
-    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0 };
+    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [] };
 }
 function load() {
   try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const s = JSON.parse(raw); if (s && s.v === 1) return Object.assign(freshState(), s); } } catch (e) { /* 저장소 없음 */ }
@@ -84,6 +84,7 @@ const AU = {
       case 'buy': this.tone(700, 0.06, 'square', 0.05); this.tone(1050, 0.1, 'square', 0.05, 0.06); break;
       case 'no': this.tone(200, 0.15, 'square', 0.05); break;
       case 'wow': this.tone(300, 0.3, 'sawtooth', 0.04, 0, 500); this.tone(90, 0.2, 'sine', 0.12, 0, -30); break;
+      case 'shutter': this.noise(0.04, 0.12, 3000); this.noise(0.06, 0.08, 1500, 0.07); this.tone(1800, 0.03, 'square', 0.03, 0.07); break;
       case 'tick': this.tone(1568 + Math.random() * 200, 0.03, 'square', 0.022); break;
       case 'thud': this.tone(110, 0.12, 'sine', 0.16, 0, -50); this.noise(0.05, 0.07, 700); break;
     }
@@ -110,10 +111,21 @@ const AU = {
 
 // ---------- 아이콘 ----------
 const ICON = {};
-function icon(name) { return ICON[name] || (ICON[name] = iconURL(name, 20)); }
+// 받은 픽셀 아이콘이 있으면 그걸 쓰고, 없으면 코드로 그린 아이콘
+const ICON_SPR = { food: 'ic_food', spray: 'ic_spray', decor: 'ic_fern', egg: 'ic_ooth', book: 'ic_dex', mission: 'ic_list', coin: 'ic_coin', drop: 'ic_drop', smile: 'ic_heart', camera: null };
+function sprURL(name) {
+  const r = sprRect(name); if (!r) return null;
+  try { const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; c.getContext('2d').drawImage(ART.img, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); return c.toDataURL(); } catch (e) { return null; }
+}
+function icon(name) {
+  if (ICON[name]) return ICON[name];
+  const u = ICON_SPR[name] && sprURL(ICON_SPR[name]);
+  return u ? (ICON[name] = u) : ART.ready || !ICON_SPR[name] ? (ICON[name] = iconURL(name, 20)) : iconURL(name, 20);
+}
 function applyIcons() { for (const el of $$('img[data-icon]')) el.src = icon(el.dataset.icon); }
 const PREY_IMG = {};
 function preyImg(id) {
+  if (!PREY_IMG[id] && sprRect('pr_' + id)) PREY_IMG[id] = sprURL('pr_' + id);
   if (!PREY_IMG[id]) { const B = new PixBuf(30, 20); drawPrey(B, id, 15, 12, 0.3, 1, 2); B.outline(); PREY_IMG[id] = B.toCanvas().toDataURL(); }
   return PREY_IMG[id];
 }
@@ -504,6 +516,13 @@ cv.addEventListener('pointerdown', e => {
   AU.init();
   const p = scenePt(e);
   cv.setPointerCapture(e.pointerId);
+  if (G.mode === 'arrange') { // 장식 끌어서 옮기기
+    const ids = Object.keys(S.decor).filter(k => S.decor[k] && decorRect(k, S.decorX));
+    let best = null;
+    for (const id of ids) { const r = decorRect(id, S.decorX); if (p.x >= r.x - 3 && p.x <= r.x + r.w + 3 && p.y >= r.y - 3 && p.y <= r.y + r.h + 3) { const area = r.w * r.h; if (!best || area < best.area) best = { id, area, off: p.x - r.cx }; } }
+    if (best) { G.drag = best; AU.sfx('pop'); }
+    return;
+  }
   // 하트
   for (const h of G.hearts) if (!h.dead && Math.hypot(h.x - p.x, h.y - p.y) < 11) { collectHeart(h); return; }
   // 알집 / 허물 / 똥
@@ -527,8 +546,11 @@ cv.addEventListener('pointerdown', e => {
   if (G.mode === 'spray') { G.spraying = true; G.sprayPos = p; G.sprayT = 0; return; }
   if (onM) { petMantis(); return; }
 });
-cv.addEventListener('pointermove', e => { if (G.spraying) G.sprayPos = scenePt(e); });
-const endSpray = () => { G.spraying = false; };
+cv.addEventListener('pointermove', e => {
+  if (G.spraying) G.sprayPos = scenePt(e);
+  if (G.drag) { const p = scenePt(e), r = decorRect(G.drag.id, S.decorX); S.decorX[G.drag.id] = Math.round(clamp(p.x - G.drag.off, 8 + r.w / 2, SW - 8 - r.w / 2)); }
+});
+const endSpray = () => { G.spraying = false; if (G.drag) { G.drag = null; AU.sfx('click'); save(); } };
 cv.addEventListener('pointerup', endSpray); cv.addEventListener('pointercancel', endSpray); cv.addEventListener('pointerleave', endSpray);
 
 function petMantis() {
@@ -644,7 +666,7 @@ function objPos(o) {
 // ---------- 분위기 (pixelfx weather: god-rays, fireflies, falling-leaves 아이디어) ----------
 function ambient() {
   if (G.amb && G.amb.theme === S.theme) return G.amb;
-  const a = G.amb = { theme: S.theme, grass: grassTufts(S.theme), motes: [], flies: [], leaves: [], leafT: rand(2, 6), pondT: 1 };
+  const a = G.amb = { theme: S.theme, grass: themeInfo(S.theme).painted ? [] : grassTufts(S.theme), flakes: [], motes: [], flies: [], leaves: [], leafT: rand(2, 6), pondT: 1 };
   for (let i = 0; i < 22; i++) a.motes.push({ x: rand(20, SW - 20), y: rand(16, 190), ph: rand(0, 6.28), sp: rand(2, 5) });
   for (let i = 0; i < 9; i++) a.flies.push({ x: rand(30, SW - 30), y: rand(40, 180), ph: rand(0, 6.28), f: rand(0.3, 0.7), bl: rand(0, 6.28) });
   return a;
@@ -653,12 +675,12 @@ function updateAmbient(dt) {
   const a = ambient();
   for (const m of a.motes) { m.y -= m.sp * dt * 0.6; m.x += Math.sin(G.t * 0.7 + m.ph) * dt * 3; if (m.y < 14) { m.y = 190; m.x = rand(20, SW - 20); } }
   for (const f of a.flies) { f.x += Math.cos(G.t * f.f + f.ph) * 9 * dt + Math.sin(G.t * 1.7 + f.ph) * 3 * dt; f.y += Math.sin(G.t * f.f * 1.3 + f.ph * 2) * 7 * dt; f.x = clamp(f.x, 14, SW - 14); f.y = clamp(f.y, 24, 186); }
-  if (S.theme !== 'desert') {
+  if (S.theme !== 'desert' && !themeInfo(S.theme).snow) {
     a.leafT -= dt;
     if (a.leafT <= 0 && a.leaves.length < 4) {
       a.leafT = rand(7, 16);
-      const P = THEME_PAL[S.theme], petal = S.theme === 'flower' || S.decor.flowers && Math.random() < 0.5;
-      a.leaves.push({ x: rand(30, SW - 60), y: 14, vx: rand(4, 10), ph: rand(0, 6.28), c: petal ? pick(['#ffb0d0', '#ffd8e8', '#ffffff']) : pick([P.leaf2, P.leaf, '#d8b040']), c2: petal ? '#ff8ab8' : dark(P.leaf, 0.3), land: 0 });
+      const P = themePal(S.theme), lv = themeInfo(S.theme).leaves, petal = S.theme === 'flower' || S.decor.flowers && Math.random() < 0.5;
+      a.leaves.push({ x: rand(30, SW - 60), y: 14, vx: rand(4, 10), ph: rand(0, 6.28), c: petal ? pick(['#ffb0d0', '#ffd8e8', '#ffffff']) : pick(lv || [P.leaf2, P.leaf, '#d8b040']), c2: petal ? '#ff8ab8' : dark(P.leaf, 0.3), land: 0 });
     }
   }
   for (const l of a.leaves) {
@@ -667,7 +689,14 @@ function updateAmbient(dt) {
     if (l.y >= FLOOR) { l.y = FLOOR; l.land = 0.01; }
   }
   a.leaves = a.leaves.filter(l => l.land < 6 && l.x < SW - 8);
-  if (S.decor.pond) { a.pondT -= dt; if (a.pondT <= 0) { a.pondT = rand(1.8, 3.5); fxRipple(236 + rand(-8, 8), FLOOR + 3.5 + rand(-1, 1), rand(5, 8), '#c8ecff'); } }
+  if (S.decor.pond) { a.pondT -= dt; if (a.pondT <= 0) { a.pondT = rand(1.8, 3.5); const pr = decorRect('pond', S.decorX); fxRipple(pr.cx + rand(-6, 6), pr.y + pr.h * 0.5 + rand(-1, 1), rand(4, 7), '#c8ecff'); } }
+  if (S.decor.waterfall && Math.random() < dt * 6) { const wr = decorRect('waterfall', S.decorX); G.fx.push({ k: 'mist', x: wr.cx + rand(2, 10), y: wr.y + wr.h - 4, vx: rand(-6, 6), vy: rand(-8, -2), life: rand(0.3, 0.6), c: '#e8f8ff' }); }
+  // 날씨: 겨울엔 눈, 비 오는 밀림엔 비
+  const ti = themeInfo(S.theme);
+  if (ti.snow && Math.random() < dt * 8) a.flakes.push({ x: rand(8, SW - 8), y: 12, vy: rand(6, 12), ph: rand(0, 6) });
+  if (ti.rain && Math.random() < dt * 30) a.flakes.push({ x: rand(8, SW - 8), y: 12, vy: rand(140, 190), rain: true });
+  for (const f of a.flakes) { f.y += f.vy * dt; if (!f.rain) f.x += Math.sin(G.t * 1.5 + f.ph) * 6 * dt; if (f.rain && f.y >= FLOOR && !f.hit) { f.hit = true; if (Math.random() < 0.3) fxRipple(f.x, FLOOR + 1, 3, '#c8e8ff'); } }
+  a.flakes = a.flakes.filter(f => f.y < FLOOR + 2);
 }
 const grassB = new PixBuf(SW, 16), grassCv = document.createElement('canvas'); grassCv.width = SW; grassCv.height = 16;
 function drawAmbientBack() {
@@ -683,9 +712,15 @@ function drawAmbientBack() {
   grassCv.getContext('2d').putImageData(grassB.img, 0, 0);
   ctx.drawImage(grassCv, 0, off);
 }
+function drawWeather() {
+  for (const f of ambient().flakes) {
+    if (f.rain) { ctx.fillStyle = 'rgba(200,230,255,0.45)'; ctx.fillRect(Math.round(f.x), Math.round(f.y), 1, 4); }
+    else { ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(Math.round(f.x), Math.round(f.y), 1, 1); }
+  }
+}
 function drawGodRays() {
-  if (night) return;
-  const a = ambient(), P = THEME_PAL[S.theme];
+  if (night || themeInfo(S.theme).dark || themeInfo(S.theme).rain) return;
+  const a = ambient();
   // 위에서 비스듬히 내려오는 빛줄기: 그라데이션 대신 2단계 띠 (픽셀 느낌)
   const rays = [[70, 26], [150, 18], [262, 30]];
   for (let i = 0; i < rays.length; i++) {
@@ -722,6 +757,15 @@ function drawFireflies() {
     ctx.fillStyle = `rgba(250,255,200,${b})`; ctx.fillRect(x, y, 1, 1);
   }
   ctx.globalCompositeOperation = 'source-over';
+}
+function drawArrange() {
+  const blink = Math.floor(G.t * 3) % 2;
+  for (const id of Object.keys(S.decor)) {
+    if (!S.decor[id]) continue; const r = decorRect(id, S.decorX); if (!r) continue;
+    const on = G.drag && G.drag.id === id;
+    ctx.strokeStyle = on ? '#ffd23a' : blink ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.45)';
+    ctx.setLineDash(on ? [] : [2, 2]); ctx.strokeRect(r.x - 1.5, r.y - 1.5, r.w + 3, r.h + 3); ctx.setLineDash([]);
+  }
 }
 function pxRing(cx, cy, rx, ry) {
   const n = Math.max(10, Math.round(Math.PI * 2 * Math.max(rx, ry)));
@@ -764,7 +808,7 @@ function render() {
   const sp = spec(), r = rec();
   ctx.save();
   if (G.shake > 0.05) ctx.translate(Math.round(rand(-G.shake, G.shake)), Math.round(rand(-G.shake, G.shake) * 0.6));
-  ctx.drawImage(bgFor(S.theme, S.decor), 0, 0);
+  ctx.drawImage(bgFor(S.theme, S.decor, S.decorX), 0, 0);
   drawAmbientBack();
   // 그림자
   const pos = mPos();
@@ -788,7 +832,13 @@ function render() {
   });
   M.head = res.head; M.claw = res.claw; M.body = res.body;
   // 먹이
-  for (const p of G.prey) drawPrey(dyn, p.type, p.x, p.y, p.t, p.flip);
+  for (const p of G.prey) {
+    const sn = 'ps_' + p.type, r = (p.type === 'mealworm' || p.type === 'cricket' || p.type === 'hopper') && ART.pix && SPRITE_RECTS[sn];
+    if (r) { // 받은 픽셀 스프라이트 (밀웜은 꿈틀, 귀뚜라미·메뚜기는 폴짝)
+      const wig = p.type === 'mealworm' ? Math.round(Math.sin(p.t * 6)) * 0.5 : 0;
+      blitSpr(dyn, sn, p.x - r[2] / 2 + wig, p.y + 2 - r[3], p.flip < 0);
+    } else drawPrey(dyn, p.type, p.x, p.y, p.t, p.flip);
+  }
   dyn.rim(6, 12, SW - 7, 204);
   dyn.outline(6, 12, SW - 7, 204);
   dynCtx.putImageData(dyn.img, 0, 0);
@@ -820,6 +870,9 @@ function render() {
   if (M.state === 'molt') { ctx.fillStyle = `rgba(255,255,240,${clamp((M.st - 2.6) * 1.6, 0, 0.9)})`; ctx.fillRect(0, 0, SW, SH); }
 
   drawGodRays();
+  drawWeather();
+  if (themeInfo(S.theme).dark && !night) drawFireflies();
+  if (G.mode === 'arrange') drawArrange();
   if (G.flash > 0) { ctx.fillStyle = `rgba(255,255,240,${G.flash * 1.6})`; ctx.fillRect(0, 0, SW, SH); }
   // 전경: 유리 반사 + 더러움
   ctx.fillStyle = 'rgba(255,255,255,0.07)';
@@ -831,7 +884,7 @@ function render() {
   if (night) {
     ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = '#4a5aa0'; ctx.fillRect(0, 0, SW, SH);
     ctx.globalCompositeOperation = 'lighter';
-    if (S.decor.mushroom) { const a = 0.18 + Math.sin(G.t * 2) * 0.06; const gr = ctx.createRadialGradient(84, 186, 1, 84, 186, 24); gr.addColorStop(0, `rgba(90,230,210,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(56, 160, 56, 40); }
+    if (S.decor.mushroom) { const mr = decorRect('mushroom', S.decorX), mx = mr.cx, my = mr.y + mr.h * 0.4; const a = 0.2 + Math.sin(G.t * 2) * 0.06; const gr = ctx.createRadialGradient(mx, my, 1, mx, my, 26); gr.addColorStop(0, `rgba(255,190,110,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(mx - 28, my - 28, 56, 56); }
     ctx.globalCompositeOperation = 'source-over';
     drawFireflies();
   }
@@ -898,10 +951,11 @@ function setMode(m) {
   G.mode = G.mode === m ? null : m;
   $$('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === G.mode));
   cv.className = G.mode || '';
-  $('#foodTray').hidden = G.mode !== 'food';
-  $('.tools').hidden = G.mode === 'food';
-  $('#modeHint').textContent = G.mode === 'food' ? (G.foodSel ? `${PREY_BY_ID[G.foodSel].ko}: 테라리움을 눌러서 넣어요` : '먹이를 고르세요') : G.mode === 'spray' ? '누른 채로 움직이면 물을 뿌려요' : '';
+  $('#foodTray').hidden = G.mode !== 'food' && G.mode !== 'arrange';
+  $('.tools').hidden = G.mode === 'food' || G.mode === 'arrange';
+  $('#modeHint').textContent = G.mode === 'food' ? (G.foodSel ? `${PREY_BY_ID[G.foodSel].ko}: 테라리움을 눌러서 넣어요` : '먹이를 고르세요') : G.mode === 'spray' ? '누른 채로 움직이면 물을 뿌려요' : G.mode === 'arrange' ? '장식을 꾹 눌러 옆으로 끌어서 옮겨요' : '';
   if (G.mode === 'food') renderTray();
+  if (G.mode === 'arrange') $('#foodTray').innerHTML = `<button class="prey back" data-back-tray="1"><img class="px" src="${icon('decor')}" alt=""><b>완료</b><small>저장</small></button><button class="prey" data-arrange-reset="1"><b>되돌리기</b><small>처음 자리</small></button><div class="arr-tip">반짝이는 상자가 옮길 수 있는 장식이에요. 손가락으로 끌어서 원하는 곳에 놓아 보세요!</div>`;
 }
 function renderTray() {
   const st = rec().stage;
@@ -914,7 +968,9 @@ function renderTray() {
   }).join('');
   $('#modeHint').textContent = `${PREY_BY_ID[G.foodSel].ko}: 테라리움을 눌러서 넣어요`;
 }
-$('#foodTray').addEventListener('click', e => { if (e.target.closest('[data-back-tray]')) { AU.sfx('click'); setMode('food'); return; } const b = e.target.closest('[data-prey]'); if (!b || b.disabled) return; G.foodSel = b.dataset.prey; AU.sfx('click'); renderTray(); });
+$('#foodTray').addEventListener('click', e => {
+  if (e.target.closest('[data-back-tray]')) { AU.sfx('click'); const m = G.mode; setMode(m); if (m === 'arrange') { save(); toast('장식 자리를 저장했어요!', '', 1600); } return; }
+  if (e.target.closest('[data-arrange-reset]')) { S.decorX = {}; AU.sfx('click'); save(); return; } const b = e.target.closest('[data-prey]'); if (!b || b.disabled) return; G.foodSel = b.dataset.prey; AU.sfx('click'); renderTray(); });
 $('.tools').addEventListener('click', e => {
   const b = e.target.closest('[data-tool]'); if (!b) return;
   AU.init(); AU.sfx('click');
@@ -972,9 +1028,11 @@ function viewShop() {
         ${on ? '<button class="btn small" disabled>사용 중</button>' : own ? `<button class="btn small" data-theme="${t.id}">바꾸기</button>` : `<button class="btn small" style="--c:#ffd23a" data-buytheme="${t.id}">${coinImg}${t.price}</button>`}</div>`;
     }).join('');
   } else {
+    const placed = Object.keys(S.decor).filter(k => S.decor[k] && decorRect(k)).length;
+    html = html.replace('<div class="grid">', `<div class="row" style="margin-bottom:10px"><button class="btn" style="--c:#9ae07a" data-arrange="1" ${placed ? '' : 'disabled'}>${sprHTML('ic_fern', 1)}장식 자리 옮기기</button><small class="sub" style="margin:0">놓은 장식을 끌어서 원하는 곳에 둘 수 있어요</small></div><div class="grid">`);
     html += DECOR.map(d => {
       const own = S.decorOwned[d.id], on = S.decor[d.id];
-      return `<div class="card ${on ? 'act' : ''}"><img class="pic px" src="${decorPreview(d.id, S.theme)}" alt=""><b>${d.ko}</b>
+      return `<div class="card ${on ? 'act' : ''}">${decorPreviewHTML(d.id, S.theme)}<b>${d.ko}</b>
         ${own ? `<button class="btn small" style="--c:${on ? '#f8d8a0' : '#9ae07a'}" data-toggle="${d.id}">${on ? '치우기' : '놓기'}</button>` : `<button class="btn small" style="--c:#ffd23a" data-buydecor="${d.id}">${coinImg}${d.price}</button>`}</div>`;
     }).join('');
   }
@@ -988,6 +1046,10 @@ body.addEventListener('click', e => {
   else if (d.buytheme) { const t = THEMES.find(x => x.id === d.buytheme); if (spend(t.price)) { S.themes.push(t.id); S.theme = t.id; AU.sfx('buy'); toast(`${t.ko} 테마로 바꿨어요!`, '', 1800); save(); viewShop(); } }
   else if (d.toggle) { S.decor[d.toggle] = !S.decor[d.toggle]; AU.sfx('click'); save(); viewShop(); }
   else if (d.buydecor) { const x = DECOR.find(y => y.id === d.buydecor); if (spend(x.price)) { S.decorOwned[x.id] = true; S.decor[x.id] = true; rec().joy = 40; AU.sfx('buy'); toast(`${j(x.ko, '을/를')} 놓았어요! 사마귀 기분이 좋아졌어요`, '', 2000); save(); viewShop(); } }
+  else if (d.arrange) { closeModal(); G.mode = null; setMode('arrange'); AU.sfx('click'); }
+  else if (d.album) { AU.sfx('click'); viewAlbum(); }
+  else if (d.photo !== undefined && d.photo !== '') { AU.sfx('click'); viewPhoto(+d.photo); }
+  else if (d.delphoto !== undefined) { S.photos.splice(+d.delphoto, 1); save(); AU.sfx('click'); viewAlbum(); }
   else if (d.egg) startOpen(d.egg, d.free === '1');
   else if (d.grp) { dexGrp = d.grp; AU.sfx('click'); viewDex(); }
   else if (d.sp) { AU.sfx('click'); viewDetail(d.sp); }
@@ -1134,12 +1196,43 @@ function activate(id) {
 
 // --- 도감 ---
 let dexGrp = 'all';
+// --- 사진첩 ---
+function viewAlbum() {
+  modalKind = 'dex';
+  const ph = S.photos || [];
+  body.innerHTML = `<h2>사진첩</h2><p class="sub">위쪽 <b>사진기</b> 버튼으로 테라리움을 찍어요. 최근 ${MAX_PHOTOS}장까지 남아요.</p>
+    <div class="tabs"><button data-back="1">← 도감으로</button></div>
+    ${ph.length ? `<div class="grid photos">${ph.map((p, i) => `<button class="card photo" data-photo="${i}"><img class="pic px" src="${p.src}" alt=""><b>${esc(p.name)}</b><small>${esc(p.date)}</small></button>`).join('')}</div>`
+      : '<div class="fact">아직 사진이 없어요. 사마귀가 멋진 자세를 할 때 찰칵!</div>'}`;
+}
+function viewPhoto(i) {
+  const p = S.photos[i]; if (!p) return viewAlbum();
+  body.innerHTML = `<div class="polaroid"><img class="px" src="${p.src}" alt=""><b>${esc(p.name)}</b><small>${esc(p.date)}</small></div>
+    <div class="row" style="justify-content:center"><a class="btn" style="--c:#9ae0ff" href="${p.src}" download="mantis-${i + 1}.jpg">내려받기</a>
+    <button class="btn" style="--c:#f8d8a0" data-album="1">사진첩으로</button><button class="btn" style="--c:#ff9a8a" data-delphoto="${i}">지우기</button></div>`;
+}
+const MAX_PHOTOS = 12;
+function takePhoto() {
+  AU.init();
+  let src;
+  try { src = cv.toDataURL('image/jpeg', 0.85); } catch (e) { toast('이 방법으로 열면 사진을 찍을 수 없어요', '', 2000); return; }
+  const d = new Date();
+  S.photos = S.photos || [];
+  S.photos.unshift({ src, name: rec().name + ' · ' + STAGES[rec().stage].short, date: `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` });
+  if (S.photos.length > MAX_PHOTOS) S.photos.length = MAX_PHOTOS;
+  G.flash = 0.35; AU.sfx('shutter');
+  try { save(); } catch (e) { /* 저장 공간 */ }
+  if (M.state === 'display' || M.state === 'eat' || M.state === 'molt') { mission('photo', 1); }
+  toast('찰칵! <b>도감 → 사진첩</b>에 저장했어요', '', 2000);
+}
+$('#camBtn').addEventListener('click', takePhoto);
+
 function viewDex() {
   modalKind = 'dex';
   const owned = Object.keys(S.owned).length;
   const list = SPECIES.filter(s => dexGrp === 'all' || s.grp === dexGrp);
   body.innerHTML = `<h2>사마귀 도감</h2><p class="sub">발견한 사마귀 <b>${owned}</b> / ${SPECIES.length}종 · 모은 허물 ${S.skins}개 · 모은 하트 ${S.totalHearts}개</p>
-    <div class="tabs">${GROUPS.map(([k, n]) => `<button data-grp="${k}" class="${dexGrp === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="tabs">${GROUPS.map(([k, n]) => `<button data-grp="${k}" class="${dexGrp === k ? 'on' : ''}">${n}</button>`).join('')}<button data-album="1">사진첩 (${(S.photos || []).length})</button></div>
     <div class="grid">${list.map(sp => {
       const r = S.owned[sp.id], R = RARITY[sp.r];
       if (!r) return `<button class="card unk" data-sp="${sp.id}"><span class="rar" style="--rc:${R.color}">${R.name}</span><img class="pic px" src="${portrait(sp, { silhouette: true })}" alt=""><b>???</b><small>${esc(sp.region)}</small></button>`;
@@ -1318,12 +1411,13 @@ window.__dbg = { G, get M() { return M; }, get S() { return S; }, setNight: v =>
 // 부팅
 $('#logoImg').src = portrait(SPECIES_BY_ID.neolj, { w: 48, h: 36 });
 applyIcons();
+ART.onready.push(() => { applyIcons(); if (S && S.active) hud(); }); // 픽셀 아이콘이 늦게 오면 바꿔 끼우기
 const saved = load();
 const boot = () => {
   if (saved && saved.active) { S = saved; showIntro(true); }
   else { S = freshState(); showIntro(false); }
 };
-if (document.fonts && document.fonts.load) Promise.race([document.fonts.load(FONT), new Promise(r => setTimeout(r, 1500))]).then(boot, boot);
-else boot();
+// 글꼴과 픽셀 아틀라스를 기다렸다가 시작 (너무 오래 걸리면 그냥 시작)
+Promise.race([Promise.all([document.fonts && document.fonts.load ? document.fonts.load(FONT) : 0, ART.load]), new Promise(r => setTimeout(r, 2500))]).then(boot, boot);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S && S.active) save(); });
 }

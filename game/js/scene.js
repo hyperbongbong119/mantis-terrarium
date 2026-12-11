@@ -55,11 +55,100 @@ function grassTufts(theme) {
   return out;
 }
 
+// ---------- 받은 픽셀 에셋 (sprites.png 아틀라스 + 그림 배경) ----------
+const ART = { img: new Image(), ready: false, pix: null, onready: [] };
+ART.load = new Promise(res => {
+  ART.img.onload = () => {
+    ART.ready = true;
+    try { // 픽셀 데이터(장면 속 먹이용). file:// 로 열면 브라우저가 막을 수 있어서 실패해도 괜찮게
+      const c = document.createElement('canvas'); c.width = ART.img.width; c.height = ART.img.height;
+      const x = c.getContext('2d'); x.drawImage(ART.img, 0, 0);
+      ART.pix = new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer); ART.w = c.width;
+    } catch (e) { ART.pix = null; }
+    BG_CACHE.clear(); ART.onready.forEach(f => f()); res(true);
+  };
+  ART.img.onerror = () => res(false);
+  ART.img.src = 'assets/sprites.png';
+});
+function sprRect(name) { return ART.ready && SPRITE_RECTS[name]; }
+function drawSpr(c, name, x, y, flip = false) {
+  const r = sprRect(name); if (!r) return;
+  if (flip) { c.save(); c.translate(Math.round(x) + r[2], Math.round(y)); c.scale(-1, 1); c.drawImage(ART.img, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); c.restore(); }
+  else c.drawImage(ART.img, r[0], r[1], r[2], r[3], Math.round(x), Math.round(y), r[2], r[3]);
+}
+// HTML에 넣는 스프라이트 (배경 이미지 위치로 잘라서 보여줌: 캔버스 변환 없이 어디서나 동작)
+function sprHTML(name, scale = 2, cls = '') {
+  const r = SPRITE_RECTS[name]; if (!r) return '';
+  return `<i class="spr ${cls}" style="width:${r[2] * scale}px;height:${r[3] * scale}px;background-position:-${r[0] * scale}px -${r[1] * scale}px;background-size:${SPRITE_SHEET_W * scale}px auto"></i>`;
+}
+const SPRITE_SHEET_W = 256;
+// 픽셀 버퍼에 스프라이트 찍기 (사마귀와 같은 외곽선·테두리 빛을 받게)
+function blitSpr(B, name, x, y, flip = false) {
+  const r = SPRITE_RECTS[name]; if (!r || !ART.pix) return false;
+  const [sx, sy, w, h] = r, X = Math.round(x), Y = Math.round(y);
+  for (let j = 0; j < h; j++) {
+    const yy = Y + j; if (yy < 0 || yy >= B.h) continue;
+    for (let i = 0; i < w; i++) {
+      const c = ART.pix[(sy + j) * ART.w + sx + (flip ? w - 1 - i : i)];
+      if (!(c >>> 24)) continue;
+      const xx = X + i; if (xx >= 0 && xx < B.w) B.d[yy * B.w + xx] = c;
+    }
+  }
+  return true;
+}
+// 그림 배경 테마 (받은 테라리움 풍경을 384×216로 줄인 것)
+const PAINTED = {};
+function paintedImg(theme, onload) {
+  let p = PAINTED[theme];
+  if (!p) {
+    p = PAINTED[theme] = { img: new Image(), ready: false, cbs: [] };
+    p.img.onload = () => { p.ready = true; for (const k of [...BG_CACHE.keys()]) if (k.startsWith(theme + '|')) BG_CACHE.delete(k); p.cbs.forEach(f => f()); };
+    p.img.src = `assets/bg/${theme}.png`;
+  }
+  if (onload && !p.ready) p.cbs.push(onload);
+  return p;
+}
+
+// ---------- 장식 정의: 위치(x)는 꾸미기 > 자리 옮기기로 바꿀 수 있어요 ----------
+// at: floor(바닥에 세움) / top(뚜껑에 매달림) / wall(뒤 유리에 붙임, y=아랫변)
+const DECOR_DEF = {
+  moss: { spr: 'd_moss', x: 112, at: 'floor', dy: 2 }, rocks: { spr: 'd_rocks', x: 300, at: 'floor', dy: 3 },
+  fern: { spr: 'd_fern', x: 32, at: 'floor', dy: 2 }, succulent: { spr: 'd_succulent', x: 196, at: 'floor', dy: 2 },
+  flowers: { proc: true, x: 340, w: 44, h: 30 }, pond: { spr: 'd_pond', x: 236, at: 'floor', dy: 6 },
+  mushroom: { spr: 'd_mushroom', x: 84, at: 'floor', dy: 2, glow: true }, orchidplant: { proc: true, fixed: true }, lights: { proc: true, fixed: true },
+  stump: { spr: 'd_stump', x: 348, at: 'floor', dy: 2 }, waterfall: { spr: 'd_waterfall', x: 144, at: 'floor', dy: 4 },
+  bridge: { spr: 'd_bridge', x: 268, at: 'floor', dy: 3 }, coconut: { spr: 'd_coconut', x: 176, at: 'floor', dy: 3 },
+  corkhide: { spr: 'd_corkhide', x: 62, at: 'floor', dy: 3 }, slatecave: { spr: 'd_slatecave', x: 318, at: 'floor', dy: 3 },
+  ivy: { spr: 'd_ivy', x: 352, at: 'top', front: true }, pothos: { spr: 'd_pothos', x: 196, at: 'top' },
+  orchidcork: { spr: 'd_orchidcork', x: 26, at: 'wall', y: 128 }, airplant: { spr: 'd_airplant', x: 152, at: 'floor', dy: 2 },
+  bromeliad: { spr: 'd_bromeliad', x: 214, at: 'floor', dy: 3 }, cactus: { spr: 'd_cactus', x: 252, at: 'floor', dy: 3 },
+  fossil: { spr: 'd_fossil', x: 104, at: 'floor', dy: 3 }, agate: { spr: 'd_agate', x: 330, at: 'floor', dy: 3 },
+  driftwood: { spr: 'd_driftwood', x: 44, at: 'floor', dy: 3 }, pampas: { spr: 'd_pampas', x: 300, at: 'floor', dy: 2 },
+  leafpile: { spr: 'd_leafpile', x: 190, at: 'floor', dy: 3, front: true }, lichen: { spr: 'd_lichen', x: 232, at: 'floor', dy: 3, front: true },
+  clover: { spr: 'd_clover', x: 160, at: 'floor', dy: 3, front: true }, logbridge: { spr: 'd_logbridge', x: 122, at: 'floor', dy: 3 },
+  mosspond: { spr: 'd_mosspond', x: 262, at: 'floor', dy: 4 },
+};
+// 장식이 놓인 사각형 (그리기·끌어서 옮기기·미리보기에 같이 씀)
+function decorRect(id, pos) {
+  const d = DECOR_DEF[id]; if (!d || d.fixed) return null;
+  const cx = (pos && pos[id] !== undefined) ? pos[id] : d.x;
+  if (d.proc) return { x: Math.round(cx - d.w / 2), y: FLOOR + 2 - d.h, w: d.w, h: d.h, cx };
+  const r = SPRITE_RECTS[d.spr]; if (!r) return null;
+  const w = r[2], h = r[3], x = Math.round(cx - w / 2);
+  const y = d.at === 'top' ? 11 : d.at === 'wall' ? d.y - h : FLOOR + (d.dy || 2) - h;
+  return { x, y, w, h, cx };
+}
+
 // 배경(정적) 만들기 → canvas
-function buildBackground(theme, decor) {
-  const P = THEME_PAL[theme] || THEME_PAL.forest;
+function themeInfo(theme) { return (typeof THEMES !== 'undefined' && THEMES.find(t => t.id === theme)) || { id: theme }; }
+function themePal(theme) { return THEME_PAL[theme] || THEME_PAL[themeInfo(theme).base] || THEME_PAL.forest; }
+function buildBackground(theme, decor, pos) {
+  const P = themePal(theme), info = themeInfo(theme);
   const B = new PixBuf(SW, SH);
   const r = rng(hashStr(theme + 'bg'));
+  const D = decor || {};
+  const painted = info.painted ? paintedImg(theme) : null;
+  if (!painted || !painted.ready) {
   ditherGrad(B, 0, 0, SW, SH, P.top, P.bot, 7);
 
   // 먼 배경 숲 덩어리
@@ -132,21 +221,28 @@ function buildBackground(theme, decor) {
     B.line(x, top + 1, x + (r() - 0.5) * 4, top - h, c);
   }
 
-  // ---- 장식(뒤쪽) ----
-  const D = decor || {};
-  if (D.fern) drawFern(B, 30, top, P);
-  if (D.pond) drawPond(B, 236, top + 4);
-  if (D.succulent) drawSucculent(B, 196, top + 1);
-  if (D.rocks) drawRocks(B, 300, top + 2);
-  if (D.moss) drawMoss(B, P);
-  if (D.flowers) drawFlowers(B, 340, top);
-
-  // ---- 나뭇가지 ----
-  drawBranch(B, P);
-  if (D.orchidplant) drawOrchidPlant(B);
-  if (D.mushroom) drawMushrooms(B, 84, top + 1);
+  } // (그림 배경이 아닐 때만)
+  if (D.flowers) { const fr = decorRect('flowers', pos); drawFlowers(B, fr.cx, FLOOR); }
+  // ---- 층 나누기: 바탕 → 뒤 장식 → 나뭇가지 → 앞 장식 → 테두리 ----
+  const out = document.createElement('canvas'); out.width = SW; out.height = SH;
+  const oc = out.getContext('2d'); oc.imageSmoothingEnabled = false;
+  if (painted && painted.ready) oc.drawImage(painted.img, 0, 0);
+  oc.drawImage(B.toCanvas(), 0, 0);
+  const ids = Object.keys(DECOR_DEF).filter(id => D[id] && DECOR_DEF[id].spr);
+  const drawLayer = front => {
+    const list = ids.filter(id => !!DECOR_DEF[id].front === front).map(id => [id, decorRect(id, pos)]).filter(a => a[1]);
+    list.sort((a, b) => (a[1].y + a[1].h) - (b[1].y + b[1].h)); // 아래쪽(앞쪽)일수록 나중에
+    for (const [id, rc] of list) drawSpr(oc, DECOR_DEF[id].spr, rc.x, rc.y);
+  };
+  drawLayer(false);
+  const M = new PixBuf(SW, SH);
+  drawBranch(M, P);
+  if (D.orchidplant) drawOrchidPlant(M);
+  oc.drawImage(M.toCanvas(), 0, 0);
+  drawLayer(true);
 
   // ---- 뚜껑(망) + 테두리 ----
+  B.clear();
   const frame = u32('#2b2118'), frame2 = u32('#4a3626'), frameL = u32('#6e5238');
   for (let y = 0; y < 12; y++) for (let x = 0; x < SW; x++) {
     const mesh = (x + y) % 3 === 0 || (x - y + 300) % 3 === 0;
@@ -155,8 +251,8 @@ function buildBackground(theme, decor) {
   for (let x = 0; x < SW; x++) { B.d[10 * SW + x] = frame2; B.d[11 * SW + x] = frameL; }
   for (let y = 205; y < SH; y++) for (let x = 0; x < SW; x++) B.d[y * SW + x] = y === 205 ? frameL : y < 208 ? frame2 : frame;
   for (let y = 0; y < SH; y++) for (let x = 0; x < 6; x++) { B.d[y * SW + x] = x === 5 ? frameL : x > 2 ? frame2 : frame; B.d[y * SW + SW - 1 - x] = x === 5 ? frameL : x > 2 ? frame2 : frame; }
-  const cv = B.toCanvas();
-  return cv;
+  oc.drawImage(B.toCanvas(), 0, 0);
+  return out;
 }
 
 function drawBranch(B, P) {
@@ -189,39 +285,6 @@ function drawBranch(B, P) {
   B.circle(a[0] + (b[0] - a[0]) * 0.42, a[1] + (b[1] - a[1]) * 0.42, 1.6, u32(dark(bark, 0.45)));
 }
 
-function drawFern(B, x, y, P) {
-  for (let k = 0; k < 5; k++) {
-    const a = -1.9 + k * 0.32, L = 30 + k * 3;
-    const ex = x + Math.cos(a) * L, ey = y + Math.sin(a) * L;
-    B.line(x, y, ex, ey, u32(dark(P.leaf, 0.3)));
-    for (let i = 2; i < 12; i++) {
-      const t = i / 12, px = x + (ex - x) * t, py = y + (ey - y) * t, sz = (1 - t) * 6 + 1.5;
-      B.ellipse(px + Math.cos(a - 1.2) * sz * 0.7, py + Math.sin(a - 1.2) * sz * 0.7, sz * 0.7, 1.1, a - 1.2, u32(P.leaf));
-      B.ellipse(px + Math.cos(a + 1.2) * sz * 0.7, py + Math.sin(a + 1.2) * sz * 0.7, sz * 0.7, 1.1, a + 1.2, u32(P.leaf2));
-    }
-    B.line(x, y, ex, ey, u32(light(P.leaf2, 0.25))); // 밝은 가운데 줄기
-  }
-}
-function drawPond(B, x, y) {
-  B.ellipse(x, y, 17, 5, 0, u32('#8a8a96')); B.ellipse(x, y - 0.5, 15, 4, 0, u32('#4aa0d8'));
-  B.ellipse(x - 3, y - 1.5, 7, 1.2, 0, u32('#a8e0ff')); B.px(x + 6, y - 1, u32('#ffffff'));
-}
-function drawSucculent(B, x, y) {
-  B.ellipse(x, y + 2, 9, 4, 0, u32('#b0703a')); B.ellipse(x, y + 1, 8, 2, 0, u32('#5a3e28'));
-  for (let i = 0; i < 9; i++) { const a = -Math.PI + (i / 8) * Math.PI; B.ellipse(x + Math.cos(a) * 5, y - 2 + Math.sin(a) * 4, 3.4, 1.8, a, u32(i % 2 ? '#7ab890' : '#9ad0a8')); }
-  B.ellipse(x, y - 4, 2.4, 2.2, 0, u32('#c0e8c8')); B.px(x, y - 9, u32('#ff8a9a'));
-}
-function drawRocks(B, x, y) {
-  B.ellipse(x, y, 10, 6, 0, u32('#7a7a86')); B.ellipse(x - 1, y - 1.5, 8, 4, 0, u32('#9a9aa6')); B.ellipse(x - 3, y - 3, 3, 1.2, 0, u32('#c4c4ce'));
-  B.ellipse(x + 14, y + 2, 6, 4, 0, u32('#86766a')); B.ellipse(x + 13, y + 1, 4.5, 2.6, 0, u32('#a8988a'));
-  B.ellipse(x - 13, y + 3, 4, 3, 0, u32('#8a8a8a'));
-}
-function drawMoss(B, P) {
-  const r = rng(5);
-  for (const cx of [120, 168, 282, 26]) for (let i = 0; i < 14; i++) {
-    B.circle(cx + (r() - 0.5) * 26, FLOOR + 1 - r() * 2, 2 + r() * 2.4, u32(r() < 0.5 ? '#5aa040' : '#7cc050'));
-  }
-}
 function drawFlowers(B, x, y) {
   const cols = ['#ff8ab8', '#ffe070', '#ffffff', '#b890ff', '#ff9a5a'];
   for (let i = 0; i < 7; i++) {
@@ -244,32 +307,35 @@ function drawOrchidPlant(B) {
     B.circle(x, y, 1, u32('#ffe070'));
   }
 }
-function drawMushrooms(B, x, y) {
-  const m = (mx, h, r, c) => { B.capsule(mx, y, mx, y - h, 1.2, 1, u32('#f0e8d8')); B.ellipse(mx, y - h, r, r * 0.6, 0, u32(c)); B.ellipse(mx, y - h - r * 0.2, r * 0.8, r * 0.36, 0, u32(light(c, 0.25))); B.px(mx - r * 0.4, y - h - r * 0.3, u32('#ffffff')); };
-  m(x, 8, 4.5, '#5ad8c8'); m(x + 8, 5, 3, '#7ae8d8'); m(x - 7, 4, 2.5, '#4ac0b8');
-}
 // 장식 미리보기 영역
-const DECOR_BOX = {
-  moss: [100, 180, 90, 22], rocks: [280, 178, 60, 26], fern: [0, 150, 70, 50], succulent: [180, 178, 34, 22], flowers: [318, 166, 50, 32],
-  pond: [214, 186, 44, 18], mushroom: [68, 178, 34, 22], orchidplant: [236, 92, 50, 50], lights: [120, 8, 140, 30],
-};
-
-// 테마 미리보기 (작은 그림)
+// 배경 캐시 (테마 + 켜진 장식 + 장식 위치)
 const BG_CACHE = new Map();
-function bgFor(theme, decor) {
-  const key = theme + '|' + Object.keys(decor || {}).filter(k => decor[k]).sort().join(',');
-  if (!BG_CACHE.has(key)) BG_CACHE.set(key, buildBackground(theme, decor));
+function bgFor(theme, decor, pos) {
+  const on = Object.keys(decor || {}).filter(k => decor[k]).sort();
+  const key = theme + '|' + on.join(',') + '|' + on.map(k => (pos && pos[k] !== undefined) ? Math.round(pos[k]) : '').join(',');
+  if (!BG_CACHE.has(key)) {
+    if (BG_CACHE.size > 10) BG_CACHE.delete(BG_CACHE.keys().next().value);
+    BG_CACHE.set(key, buildBackground(theme, decor, pos));
+  }
   return BG_CACHE.get(key);
+}
+// 상점 미리보기
+function decorPreviewHTML(id, theme) {
+  const d = DECOR_DEF[id];
+  if (d && d.spr && SPRITE_RECTS[d.spr]) { const r = SPRITE_RECTS[d.spr]; return `<div class="pic sprbox">${sprHTML(d.spr, Math.max(1, Math.min(3, Math.floor(Math.min(84 / r[2], 60 / r[3])))))}</div>`; }
+  return `<img class="pic px" src="${decorPreview(id, theme)}" alt="">`;
 }
 function decorPreview(id, theme) {
   const cv = bgFor(theme, { [id]: true });
-  const [x, y, w, h] = DECOR_BOX[id];
+  const box = id === 'lights' ? [120, 8, 140, 30] : id === 'orchidplant' ? [236, 92, 50, 50] : (() => { const rc = decorRect(id); return [rc.x - 4, rc.y - 4, rc.w + 8, rc.h + 8]; })();
+  const [x, y, w, h] = box;
   const out = document.createElement('canvas'); out.width = w; out.height = h;
   const c = out.getContext('2d'); c.drawImage(cv, x, y, w, h, 0, 0, w, h);
   if (id === 'lights') { for (let i = 0; i < 10; i++) { c.fillStyle = ['#ffe070', '#ff9ad0', '#9ae0ff'][i % 3]; c.fillRect(6 + i * 13, 6 + (i % 2) * 4, 3, 3); } }
   return out.toDataURL();
 }
 function themePreview(theme) {
+  if (themeInfo(theme).painted) return `assets/bg/${theme}.png`;
   const cv = bgFor(theme, {});
   const out = document.createElement('canvas'); out.width = 128; out.height = 72;
   const c = out.getContext('2d'); c.imageSmoothingEnabled = false; c.drawImage(cv, 0, 0, SW, SH, 0, 0, 128, 72);
