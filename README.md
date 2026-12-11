@@ -27,6 +27,7 @@ python3 -m http.server 8000
 ```bash
 pip install pillow numpy scipy
 python3 tools/unzip_numbered.py Downloads.zip assets_in   # a00.png ~ a30.png
+# 두 번째로 받은 시트: 사마귀 동작 → assets_in/b00.png, 효과 → assets_in/b01.png 로 복사
 python3 tools/build_assets.py assets_in                    # sprites.png, js/sprites.js, assets/bg/*.png 생성
 ```
 원본 zip(약 100MB)은 저장소에 넣지 않았어요.

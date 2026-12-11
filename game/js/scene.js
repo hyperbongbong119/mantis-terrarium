@@ -81,7 +81,7 @@ function sprHTML(name, scale = 2, cls = '') {
   const r = SPRITE_RECTS[name]; if (!r) return '';
   return `<i class="spr ${cls}" style="width:${r[2] * scale}px;height:${r[3] * scale}px;background-position:-${r[0] * scale}px -${r[1] * scale}px;background-size:${SPRITE_SHEET_W * scale}px auto"></i>`;
 }
-const SPRITE_SHEET_W = 256;
+const SPRITE_SHEET_W = 320;
 // 픽셀 버퍼에 스프라이트 찍기 (사마귀와 같은 외곽선·테두리 빛을 받게)
 function blitSpr(B, name, x, y, flip = false) {
   const r = SPRITE_RECTS[name]; if (!r || !ART.pix) return false;
@@ -96,6 +96,24 @@ function blitSpr(B, name, x, y, flip = false) {
   }
   return true;
 }
+// 기준점(ax,ay) 둘레로 뒤집기·회전해서 찍기 (나뭇가지 위에서 기울어진 손그림 사마귀용)
+function blitSprXf(B, name, ax, ay, ox, oy, flip, ang) {
+  const r = SPRITE_RECTS[name]; if (!r || !ART.pix) return false;
+  const [sx, sy, w, h] = r, c = Math.cos(ang), s = Math.sin(ang), f = flip < 0 ? -1 : 1;
+  const R = Math.hypot(Math.max(-ox, ox + w), Math.max(-oy, oy + h)) + 1;
+  const x0 = Math.max(0, Math.floor(ax - R)), x1 = Math.min(B.w - 1, Math.ceil(ax + R)), y0 = Math.max(0, Math.floor(ay - R)), y1 = Math.min(B.h - 1, Math.ceil(ay + R));
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const dx = x + 0.5 - ax, dy = y + 0.5 - ay;
+    const lx = (dx * c + dy * s) * f, ly = -dx * s + dy * c; // 회전을 되돌린 뒤 좌우 뒤집기 되돌리기
+    const u = Math.floor(lx - ox), v = Math.floor(ly - oy);
+    if (u < 0 || v < 0 || u >= w || v >= h) continue;
+    const col = ART.pix[(sy + v) * ART.w + sx + u];
+    if (col >>> 24) B.d[y * B.w + x] = col;
+  }
+  return true;
+}
+function xfPt(ax, ay, p, flip, ang) { const c = Math.cos(ang), s = Math.sin(ang), x = p[0] * (flip < 0 ? -1 : 1), y = p[1]; return { x: ax + x * c - y * s, y: ay + x * s + y * c }; }
+
 // 그림 배경 테마 (받은 테라리움 풍경을 384×216로 줄인 것)
 const PAINTED = {};
 function paintedImg(theme, onload) {

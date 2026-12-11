@@ -112,7 +112,7 @@ const AU = {
 // ---------- 아이콘 ----------
 const ICON = {};
 // 받은 픽셀 아이콘이 있으면 그걸 쓰고, 없으면 코드로 그린 아이콘
-const ICON_SPR = { food: 'ic_food', spray: 'ic_spray', decor: 'ic_fern', egg: 'ic_ooth', book: 'ic_dex', mission: 'ic_list', coin: 'ic_coin', drop: 'ic_drop', smile: 'ic_heart', camera: null };
+const ICON_SPR = { clean: 'ic_broom', sparkle: 'ic_clean', skin: 'ic_skin', full: null, food: 'ic_food', spray: 'ic_spray', decor: 'ic_fern', egg: 'ic_ooth', book: 'ic_dex', mission: 'ic_list', coin: 'ic_coin', drop: 'ic_drop', smile: 'ic_heart', camera: null };
 function sprURL(name) {
   const r = sprRect(name); if (!r) return null;
   try { const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; c.getContext('2d').drawImage(ART.img, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); return c.toDataURL(); } catch (e) { return null; }
@@ -663,6 +663,31 @@ function objPos(o) {
   if (o.k === 'skin') { const p = surfPos(o.s, o.t); return { x: p.x, y: p.y }; }
   return { x: o.x, y: o.y };
 }
+// ---------- 손그림 사마귀 (받은 동작 시트 10프레임) ----------
+// 0~3 걷기, 4 웅크려 노리기, 5 앞다리 뻗기, 6 거두기, 7 손질·먹기, 8 먹기·마시기, 9 위협(날개)
+const HAND_SPECIES = ['neolj', 'wang'];
+function useHand() {
+  const r = rec();
+  return r.stage === 4 && HAND_SPECIES.includes(S.active) && r.hand !== false && !(r.shiny && r.showShiny) && ART.pix && typeof HAND_FRAMES !== 'undefined';
+}
+function handFrame() {
+  if (M.state === 'display' && M.display > 0.3) return 9;
+  if (M.state === 'strike') return M.strike < -0.05 ? 4 : M.strike > 0.6 ? 5 : M.strike > 0.05 ? 6 : 4;
+  if (M.hold > 0.5) return Math.floor(G.t * 3) % 2 ? 7 : 8;
+  if (M.groom > 0.5) return 7;
+  if (M.drink > 0.5) return 8;
+  if (M.walking) return [0, 1, 2, 3][Math.floor(M.walk * 0.9) % 4];
+  if (M.state === 'hunt') return 4;
+  return 0;
+}
+function drawHandMantis(x, y, ang) {
+  const k = handFrame(), f = HAND_FRAMES[k], fl = M.flip;
+  blitSprXf(dyn, 'hand' + k, x, y, f.ox, f.oy, fl, ang);
+  const head = xfPt(x, y, f.head, fl, ang), claw = xfPt(x, y, f.claw, fl, ang), body = xfPt(x, y, f.body, fl, ang);
+  if (M.held) drawPrey(dyn, M.held, claw.x - fl * 2, claw.y - 1, G.t, -fl, Math.max(0.35, 1 - M.st / (M.eatDur || 1) * 0.7));
+  return { head, claw, body };
+}
+
 // ---------- 분위기 (pixelfx weather: god-rays, fireflies, falling-leaves 아이디어) ----------
 function ambient() {
   if (G.amb && G.amb.theme === S.theme) return G.amb;
@@ -824,7 +849,7 @@ function render() {
   for (const d of G.drops) { const p = surfPos(d.s, d.t); const rr = 1.2 + d.size * 0.9; dyn.circle(p.x, p.y - rr, rr, u32('#8ad0ff')); dyn.px(p.x - 0.5, p.y - rr * 1.5, u32('#ffffff')); }
   // 사마귀
   const jit = M.state === 'molt' ? Math.sin(G.t * 50) * 0.8 : M.state === 'lay' ? Math.sin(G.t * 20) * 0.5 : 0;
-  const res = drawMantis(dyn, sp, {
+  const res = useHand() ? drawHandMantis(pos.x + jit, pos.y, pos.ang) : drawMantis(dyn, sp, {
     ox: pos.x + jit, oy: pos.y, size: mSize(), flip: M.flip, rot: pos.ang, stage: r.stage, t: G.t,
     walk: M.walk, walking: M.walking, strike: M.strike, hold: M.hold, groom: M.groom, drink: M.drink, display: M.display,
     headTurn: M.headTurn, headAng: M.headAng, shiny: r.shiny && r.showShiny, night, metalT: G.t * 2,
@@ -934,7 +959,7 @@ function hud() {
   $('#meName').textContent = r.name;
   $('#meSpecies').textContent = sp.ko + (r.shiny ? ' (반짝)' : '');
   $('#meStage').textContent = STAGES[r.stage].name + (r.stage < 4 ? ` · 다음 탈피까지 ${Math.max(0, STAGES[r.stage].need - r.xp)}` : ' · 다 자랐어요');
-  $('#mePortrait').src = portrait(sp, { stage: r.stage, shiny: r.shiny && r.showShiny });
+  $('#mePortrait').src = (useHand() && sprURL('hand0')) || portrait(sp, { stage: r.stage, shiny: r.shiny && r.showShiny });
   $('#soundBtn img').src = icon(S.sound ? 'sound' : 'mute');
   lastBars = ''; hudBars(mood()); hudDots();
 }
@@ -1055,6 +1080,7 @@ body.addEventListener('click', e => {
   else if (d.sp) { AU.sfx('click'); viewDetail(d.sp); }
   else if (d.back) { AU.sfx('click'); viewDex(); }
   else if (d.activate) { activate(d.activate); closeModal(); }
+  else if (d.handtog) { const r = S.owned[d.handtog]; r.hand = r.hand === false; AU.sfx('click'); hud(); save(); viewDetail(d.handtog); }
   else if (d.shinytog) { const r = S.owned[d.shinytog]; r.showShiny = !r.showShiny; hud(); save(); viewDetail(d.shinytog); }
   else if (d.rename) { const v = $('#renameIn').value.trim().slice(0, 10); if (v) { S.owned[d.rename].name = v; hud(); save(); toast('이름을 바꿨어요!', '', 1400); } }
   else if (d.claim) { claimMission(+d.claim); }
@@ -1265,6 +1291,7 @@ function viewDetail(id) {
         <div class="namebox"><input type="text" id="renameIn" maxlength="10" value="${esc(r.name)}" aria-label="이름"><button class="btn small" style="--c:#f8d8a0" data-rename="${id}">이름 바꾸기</button></div>
         <div class="row" style="margin-top:10px">
           ${S.active === id ? '<button class="btn" disabled>지금 키우는 중</button>' : `<button class="btn" data-activate="${id}">테라리움에서 키우기</button>`}
+          ${HAND_SPECIES.includes(id) && r.stage === 4 ? `<button class="btn" style="--c:#9ae07a" data-handtog="${id}">${r.hand === false ? '손그림 모습으로' : '코드 그림 모습으로'}</button>` : ''}
           ${r.shiny ? `<button class="btn" style="--c:#ffd23a" data-shinytog="${id}">${r.showShiny ? '원래 색 보기' : '반짝 색 보기'}</button>` : ''}
         </div></div></div>`;
 }
@@ -1407,7 +1434,7 @@ function startGame(isNew) {
   if (!started) { started = true; requestAnimationFrame(frame); }
 }
 
-window.__dbg = { G, get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate };
+window.__dbg = { G, get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand() };
 // 부팅
 $('#logoImg').src = portrait(SPECIES_BY_ID.neolj, { w: 48, h: 36 });
 applyIcons();
