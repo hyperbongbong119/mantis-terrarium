@@ -91,6 +91,19 @@ img.px,canvas{image-rendering:pixelated;image-rendering:crisp-edges}
 .prey:disabled{opacity:.45;cursor:not-allowed}
 .prey small{color:var(--ink2);font-size:13px}
 .prey.back{background:#f8d8a0;width:72px}
+/* v3.2 핀셋 먹이주기 */
+.feedmode,.twbtns{flex:none;display:flex;flex-direction:column;gap:4px}
+.fm,.twgo,.twno{min-height:44px;min-width:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:2px 6px;border:3px solid var(--ink);border-radius:6px;background:#fffaf0;color:var(--ink);font-size:12px;line-height:1.1}
+.fm b,.twgo b,.twno b{font-size:14px}.fm small,.twgo small,.twno small{color:var(--ink2);font-size:12px}
+.fm img{width:22px;height:18px;margin-bottom:-2px}
+.fm.on{background:#e8ffd0;box-shadow:0 0 0 3px var(--leaf)}
+.twgo{background:#fff2b8}.twgo.ready{background:#ffe066;box-shadow:0 0 0 3px #f0a020;animation:twpulse .7s ease-in-out infinite alternate}
+.twno{background:#f3e3d0}
+@keyframes twpulse{from{box-shadow:0 0 0 3px #f0a020}to{box-shadow:0 0 0 6px #ffd23a}}
+#camBtn.pulse{box-shadow:0 0 0 3px #ffe066;animation:twpulse .8s ease-in-out infinite alternate}
+@media(prefers-reduced-motion:reduce){.twgo.ready,#camBtn.pulse{animation:none}}
+@media(hover:none) and (pointer:coarse){.kbd{display:none}}
+.tray button{touch-action:manipulation}
 .tools[hidden]{display:none}
 
 /* 도구 */

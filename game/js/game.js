@@ -24,7 +24,7 @@ SPECIES.forEach((sp, i) => { sp.grp = i < 6 ? 'korea' : i < 22 ? 'asia' : i < 40
 let S = null;
 function freshState() {
   return { v: 1, coins: 40, tickets: 0, owned: {}, active: null, theme: 'forest', themes: ['forest'], decor: {}, decorOwned: {},
-    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [] };
+    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [], feedMode: 'drop', twHint: 0 };
 }
 function load() {
   try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const s = JSON.parse(raw); if (s && s.v === 1) return Object.assign(freshState(), s); } } catch (e) { /* 저장소 없음 */ }
@@ -85,6 +85,7 @@ const AU = {
       case 'no': this.tone(200, 0.15, 'square', 0.05); break;
       case 'wow': this.tone(300, 0.3, 'sawtooth', 0.04, 0, 500); this.tone(90, 0.2, 'sine', 0.12, 0, -30); break;
       case 'shutter': this.noise(0.04, 0.12, 3000); this.noise(0.06, 0.08, 1500, 0.07); this.tone(1800, 0.03, 'square', 0.03, 0.07); break;
+      case 'ready': this.tone(988, 0.06, 'triangle', 0.07); this.tone(1319, 0.09, 'triangle', 0.06, 0.06); break;
       case 'tick': this.tone(1568 + Math.random() * 200, 0.03, 'square', 0.022); break;
       case 'thud': this.tone(110, 0.12, 'sine', 0.16, 0, -50); this.noise(0.05, 0.07, 700); break;
     }
@@ -112,7 +113,7 @@ const AU = {
 // ---------- 아이콘 ----------
 const ICON = {};
 // 받은 픽셀 아이콘이 있으면 그걸 쓰고, 없으면 코드로 그린 아이콘
-const ICON_SPR = { clean: 'ic_broom', sparkle: 'ic_clean', skin: 'ic_skin', full: null, food: 'ic_food', spray: 'ic_spray', decor: 'ic_fern', egg: 'ic_ooth', book: 'ic_dex', mission: 'ic_list', coin: 'ic_coin', drop: 'ic_drop', smile: 'ic_heart', camera: null };
+const ICON_SPR = { clean: 'ic_broom', sparkle: 'ic_clean', skin: 'ic_skin', full: null, food: 'ic_food', spray: 'ic_spray', decor: 'ic_fern', egg: 'ic_ooth', book: 'ic_dex', mission: 'ic_list', coin: 'ic_coin', drop: 'ic_drop', smile: 'ic_heart', camera: null, tweezers: 'ic_tweezers' };
 function sprURL(name) {
   const r = sprRect(name); if (!r) return null;
   try { const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; c.getContext('2d').drawImage(ART.img, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); return c.toDataURL(); } catch (e) { return null; }
@@ -203,7 +204,7 @@ function fxConfetti(x, y, n = 30) {
 }
 function fxPillar(x, y, c = '#fff6c0') { G.fx.push({ k: 'pillar', x, y, life: 1.6, max: 1.6, c }); }
 function fxBang(x, y) { G.fx.push({ k: 'bang', x, y, life: 1.1, max: 1.1 }); }
-function hitStop(t = 0.08, shake = 1.5) { G.hitstop = Math.max(G.hitstop, t); G.shake = Math.max(G.shake, shake); }
+function hitStop(t = 0.08, shake = 1.5) { G.hitstop = Math.max(G.hitstop, t); if (!RM) G.shake = Math.max(G.shake, shake); }
 function coinFly(x, y, n) {
   const rc = cv.getBoundingClientRect(), pr = $('#coinPill').getBoundingClientRect();
   const tx = clamp((pr.left + pr.width * 0.25 - rc.left) / rc.width * SW, 0, SW), ty = (pr.top + pr.height / 2 - rc.top) / rc.height * SH;
@@ -261,6 +262,11 @@ function dropPrey(pid, x, y) {
 function updatePrey(dt) {
   for (const p of G.prey) {
     p.t += dt; p.age += dt;
+    if (p.move === 'held') { // 핀셋에서 막 놓은 먹이: 잠깐 그 자리에 (사마귀가 못 잡으면 평소 먹이로 돌아감)
+      p.heldT += dt;
+      if (p.heldT > 3) { p.move = PREY_BY_ID[p.type].move; p.tw = false; }
+      continue;
+    }
     if (p.move === 'fly' || p.move === 'flutter') {
       const spd = p.type === 'fruitfly' ? 22 : p.move === 'flutter' ? 20 : 42;
       if (Math.random() < dt * 1.5) { p.wx = rand(-1, 1); p.wy = rand(-1, 1); }
@@ -296,6 +302,119 @@ function updatePrey(dt) {
       if (!p.onFloor) p.x += p.vx * dt * 0.7;
     }
   }
+}
+
+// ---------- 핀셋 먹이주기 (v3.2) ----------
+// 흐름: 핀셋 들기(돈 안 냄) → 끌거나 탭해서 옮기기 → 사마귀가 따라봄 → 가까우면 '준비' 신호
+//       → 손 떼기/놓기 버튼/스페이스 → 이때 딱 한 번 돈을 내고 기존 사냥(strike)→먹기→하트 흐름으로.
+//       취소·엉뚱한 곳에 떼기·배부름·쉬는 중이면 돈을 쓰지 않아요.
+const RM = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); // 움직임 줄이기 설정
+const TW = {
+  READY_GRACE: 0.7,   // 준비 신호가 뜬 뒤 살짝 벗어나도 이만큼은 '준비'로 봐 줘요 (관대한 타이밍)
+  AUTO_STRIKE: 2.4,   // 준비 상태로 이만큼 가만히 있으면 사마귀가 알아서 낚아채요
+  REACH_K: 1.45,      // 준비 거리 = 앞다리 길이 × 이 값 + 8px
+  ART_TOOL: 'ic_tweezers', // 교체 접점: 핀셋 그림(30×26 안팎, 집게 끝이 왼쪽 아래)
+};
+function twOn() { return G.mode === 'food' && S.feedMode === 'tweez'; }
+function twBlocked(pid) { // 핀셋을 들 수 없는 이유 (없으면 null). 돈은 '확인만' 하고 아직 안 내요
+  const p = PREY_BY_ID[pid], r = rec();
+  if (!canEat(pid)) return `${j(p.ko, '은/는')} ${STAGES[p.minStage].short}부터 먹을 수 있어요`;
+  if (r.full >= 95) return '사마귀가 배불러요. 조금 있다가 줘요';
+  if (S.coins < p.price) return '동전이 부족해요! 하트를 모아 보세요.';
+  if (['molt', 'lay'].includes(M.state)) return '지금은 사마귀가 바빠요. 잠깐만 기다려요';
+  return null;
+}
+function twStart(x, y) {
+  const why = twBlocked(G.foodSel);
+  if (why) { toast(why, '', 1800); AU.sfx('no'); return false; }
+  G.tw = { pid: G.foodSel, x, y, tx: x, ty: y, down: false, drag: false, ready: false, readyT: 0, t: 0 };
+  AU.sfx('pop');
+  if (!S.twHint) { S.twHint = 1; toast('핀셋으로 먹이를 사마귀 <b>앞까지</b> 옮기고, 반짝! 하면 손을 떼요', 'tip', 4200); save(); }
+  if (M.restT > 0) toast('탈피한 지 얼마 안 돼서 쉬는 중이에요. 조금 뒤에 반응해요', '', 2200);
+  renderTray();
+  return true;
+}
+function twCancel(msg) {
+  if (!G.tw) return;
+  G.tw = null;
+  if (msg) toast(msg, '', 1800);
+  AU.sfx('click');
+  if (M.state === 'watch') setState('idle');
+  if (G.mode === 'food') renderTray();
+}
+function twClampPos(t) { t.x = clamp(t.x, 12, SW - 12); t.y = clamp(t.y, 22, FLOOR - 2); t.tx = clamp(t.tx, 12, SW - 12); t.ty = clamp(t.ty, 22, FLOOR - 2); }
+// 놓기: 준비됐을 때만 먹이를 넘겨줘요. 아니면 핀셋은 그 자리에 그대로 (돈 안 냄)
+function twRelease(auto = false) {
+  const tw = G.tw; if (!tw) return false;
+  if (!tw.ready && !auto) { toast('조금 더 사마귀 <b>바로 앞</b>까지 가져가요. 반짝이면 놓아요!', 'tip', 1800); AU.sfx('no'); return false; }
+  const why = twBlocked(tw.pid);
+  if (why) { twCancel(why + ' (동전은 그대로예요)'); return false; }
+  if (!spend(PREY_BY_ID[tw.pid].price)) { twCancel(); return false; } // 여기서 딱 한 번 차감
+  const pr = PREY_BY_ID[tw.pid];
+  G.tw = null;
+  // 핀셋 끝의 한 마리는 '붙잡힌' 먹이로 → 바로 낚아채요. 초파리처럼 여러 마리 묶음이면 나머지는 평소처럼 풀어 줘요
+  const held = { type: pr.id, x: tw.x, y: tw.y, vx: 0, vy: 0, move: 'held', heldT: 0, t: 0, age: 0, flip: M.flip, onFloor: false, jumpT: 2, lure: 1, wx: 0, wy: 0, tw: true };
+  G.prey.push(held);
+  for (let i = 1; i < pr.count; i++) G.prey.push({ type: pr.id, x: tw.x + rand(-6, 6), y: tw.y + rand(-4, 4), vx: rand(-20, 20), vy: 0, move: pr.move, t: rand(0, 5), age: 0, flip: 1, onFloor: false, jumpT: rand(1, 3), lure: 0.5, wx: rand(-1, 1), wy: rand(-1, 1) });
+  M.prey = held; M.resolved = false;
+  setState('strike'); AU.sfx('strike');
+  mission('feed', 1);
+  if (G.mode === 'food') renderTray();
+  return true;
+}
+function twUpdate(dt) {
+  const tw = G.tw; if (!tw) return;
+  tw.t += dt;
+  if (!twOn() || !modal.hidden) { twCancel(); return; }
+  if (!tw.drag) { const k = RM ? 1 : Math.min(1, dt * 10); tw.x += (tw.tx - tw.x) * k; tw.y += (tw.ty - tw.y) * k; }
+  twClampPos(tw);
+  // 준비 판정: 사마귀가 지켜보는 중 + 머리 앞 + 앞다리 닿는 거리 (넉넉하게)
+  const dx = tw.x - M.head.x, dy = tw.y - M.head.y, d = Math.hypot(dx, dy);
+  const front = Math.sign(dx) === M.flip || Math.abs(dx) < 6;
+  const near = M.state === 'watch' && front && d < reachPx() * TW.REACH_K + 8;
+  if (near) { if (!tw.ready) { tw.ready = true; tw.readyT = 0; AU.sfx('ready'); if (!RM) fxRing(tw.x, tw.y, '#ffe680', 10, 0.3); renderTray(); } tw.lastNear = G.t; }
+  else if (tw.ready && G.t - (tw.lastNear || 0) > TW.READY_GRACE) { tw.ready = false; tw.readyT = 0; renderTray(); }
+  if (tw.ready) tw.readyT += dt;
+  if (tw.ready && tw.readyT > TW.AUTO_STRIKE && !tw.down) { twRelease(true); return; }
+  $('#modeHint').textContent = tw.ready ? '지금! 손을 떼거나 [놓기]·스페이스' : M.state === 'watch' ? '사마귀 앞까지 끌고 가요' : '먹이를 사마귀 쪽으로 옮겨요';
+}
+// 입력 (캔버스). 핀셋 모드에선 하트·물건 터치보다 먼저 처리해서 서로 엉키지 않게 해요
+function twDown(p) {
+  if (!G.tw) { if (!twStart(p.x, p.y)) return; Object.assign(G.tw, { down: true, drag: true, downX: p.x, downY: p.y, tapTip: false }); return; }
+  const tw = G.tw, onTip = Math.hypot(p.x - tw.x, p.y - tw.y) < 14;
+  Object.assign(tw, { down: true, downX: p.x, downY: p.y, tapTip: onTip, drag: onTip });
+  if (!onTip) { tw.tx = p.x; tw.ty = p.y; } // 다른 곳을 톡 → 그쪽으로 스르륵
+}
+function twMove(p) {
+  const tw = G.tw; if (!tw || !tw.down) return;
+  if (!tw.drag && Math.hypot(p.x - tw.downX, p.y - tw.downY) > 6) tw.drag = true;
+  if (tw.drag) { tw.x = tw.tx = p.x; tw.y = tw.ty = p.y; twClampPos(tw); }
+}
+function twUp(p) {
+  const tw = G.tw; if (!tw || !tw.down) return;
+  tw.down = false;
+  const moved = Math.hypot(p.x - tw.downX, p.y - tw.downY) > 6, wasDrag = tw.drag;
+  tw.drag = false;
+  if (wasDrag && moved) { if (tw.ready) twRelease(); } // 끌다가 손을 뗌: 준비됐으면 놓기, 아니면 그 자리에 들고 있기
+  else if (tw.tapTip) twRelease(); // 들고 있는 핀셋을 톡 = 놓기 시도
+}
+const TW_PREY = {};
+function drawTweezers() {
+  const tw = G.tw; if (!tw) return;
+  const wig = RM ? 0 : Math.round(Math.sin(tw.t * 9) * 0.6);
+  if (tw.ready) { // 준비 신호: 노란 고리(움직임 줄이기면 고정) + 위쪽 작은 화살표
+    const r = RM ? 9 : 8 + Math.sin(G.t * 10) * 1.5;
+    ctx.fillStyle = '#2b2118'; pxRing(tw.x, tw.y, r + 1, r + 1); ctx.fillStyle = '#ffe680'; pxRing(tw.x, tw.y, r, r);
+    const ay = Math.round(tw.y - r - 7 - (RM ? 0 : Math.abs(Math.sin(G.t * 6)) * 2)), ax = Math.round(tw.x);
+    ctx.fillStyle = '#2b2118'; ctx.fillRect(ax - 3, ay - 1, 7, 4); ctx.fillStyle = '#ffe680'; ctx.fillRect(ax - 2, ay, 5, 2); ctx.fillRect(ax - 1, ay + 2, 3, 1);
+  } else { ctx.fillStyle = 'rgba(255,255,255,0.4)'; pxRing(tw.x, tw.y, 7, 7); }
+  // 집힌 먹이: 테두리 있는 작은 그림을 UI 층에 (밤에도 보이게). 모양은 게임 속 먹이와 같은 drawPrey
+  const fl = M.head.x < tw.x ? -1 : 1, key = tw.pid + fl;
+  if (!TW_PREY[key]) { const B = new PixBuf(28, 20); drawPrey(B, tw.pid, 14, 11, 0.3, fl, 1.6); B.outline(); TW_PREY[key] = B.toCanvas(); }
+  const rr = sprRect(TW.ART_TOOL);
+  if (rr) drawSpr(ctx, TW.ART_TOOL, tw.x - 3, tw.y - rr[3] + 4 + wig);
+  else { ctx.fillStyle = '#b8c0c8'; for (let i = 0; i < 18; i++) { ctx.fillRect(Math.round(tw.x + 2 + i), Math.round(tw.y - 3 - i * 1.1) + wig, 1, 1); ctx.fillRect(Math.round(tw.x + 4 + i), Math.round(tw.y - 1 - i * 1.1) + wig, 1, 1); } }
+  ctx.drawImage(TW_PREY[key], Math.round(tw.x) - 15, Math.round(tw.y) - 9 + wig); // 집게 끝에 물린 모습 (핀셋 위에)
 }
 
 // ---------- 사마귀 AI ----------
@@ -340,6 +459,8 @@ function setState(s) { M.state = s; M.st = 0; }
 function updateMantis(dt) {
   const r = rec();
   M.st += dt;
+  // 핀셋이 들려 있으면 하던 일을 멈추고 지켜봐요 (사냥·먹기·탈피 같은 중요한 일은 그대로)
+  if (G.tw && ['idle', 'walk', 'groom', 'look', 'toDrop', 'hunt'].includes(M.state) && r.full < 95 && M.restT <= 0) { M.planT = 0; M.plan = null; setState('watch'); }
   M.petCd -= dt; M.restT -= dt;
   if (M.say) { M.say.t -= dt; if (M.say.t <= 0) M.say = null; }
   const ease = (cur, tgt, k = 8) => cur + (tgt - cur) * Math.min(1, dt * k);
@@ -394,15 +515,16 @@ function updateMantis(dt) {
       if (st >= 0.15 && !M.resolved) {
         M.resolved = true;
         const p = M.prey;
-        const ok = p && G.prey.includes(p) && Math.hypot(p.x - M.claw.x, p.y - M.claw.y) < 9 + reachPx() * 0.35 && (Math.random() < 0.78 || M.misses >= 2);
+        const ok = p && G.prey.includes(p) && (p.tw || (Math.hypot(p.x - M.claw.x, p.y - M.claw.y) < 9 + reachPx() * 0.35 && (Math.random() < 0.78 || M.misses >= 2))); // 핀셋 먹이는 항상 성공
         if (ok) {
           G.prey.splice(G.prey.indexOf(p), 1);
           M.held = p.type; M.misses = 0;
           const pr = PREY_BY_ID[p.type];
           M.eatDur = 2.6 + pr.full / 12; fxBurst(M.claw.x, M.claw.y, 8, ['#ffffff', '#ffe070'], 36);
-          hitStop(0.07 + pr.full / 300, 1 + pr.full / 12); AU.sfx('thud'); G.flash = 0.12; fxRing(M.claw.x, M.claw.y, '#fffbe0', 10 + pr.full, 0.22);
+          hitStop(0.07 + pr.full / 300, 1 + pr.full / 12); AU.sfx('thud'); if (!RM) G.flash = 0.12; fxRing(M.claw.x, M.claw.y, '#fffbe0', 10 + pr.full, 0.22);
           fxGlow(M.claw.x, M.claw.y, 5, ['#fff6b0', '#ffffff'], 26, 0.5, 0);
           if (pr.id === 'moth' || pr.id === 'hopper') mission('catchBig', 1);
+          if (p.tw) { say(pick(['잡았다!', '핀셋 최고!', '냠!']), 1.2); if (!S.twHint2) { S.twHint2 = 1; setTimeout(() => toast('잘했어요! 먹는 동안 위쪽 <b>사진기</b>로 찰칵 찍을 수도 있어요', 'tip', 3200), 500); } }
         } else {
           M.misses++; AU.sfx('miss');
           if (p) { p.vx = rand(-60, 60); p.vy = rand(-60, -20); if (p.move === 'hop' || p.move === 'crawl') { p.onFloor = false; p.vy = -70; } }
@@ -410,6 +532,21 @@ function updateMantis(dt) {
         }
       }
       if (st > 0.52) { M.resolved = false; M.strike = 0; setState(M.held ? 'eat' : 'hunt'); if (M.held) AU.sfx('munch'); }
+      break;
+    }
+    case 'watch': { // 핀셋 먹이를 따라보며 다가가기
+      const tw = G.tw;
+      if (!tw) { setState('idle'); break; }
+      if (r.full >= 95) { say('배불러~', 1.4); setState('idle'); break; }
+      M.planT -= dt;
+      if (!M.plan || M.planT <= 0) { M.plan = planFor(tw); M.planT = 0.35; }
+      const arrived = stepMove(M.plan.s, M.plan.t, dt, 1.3);
+      if (arrived) { M.walking = false; M.flip = Math.sign(tw.x - M.head.x) || M.flip; }
+      lookAt(tw.x, tw.y, dt);
+      if (tw.ready && !M.walking) M.strike = ease(M.strike, -0.22, 6); // 웅크리며 노리기
+      else M.strike = ease(M.strike, 0, 8);
+      if (tw.ready && !M.saidReady) { M.saidReady = true; if (!RM) fxBang(M.head.x, M.head.y - mSize() * 0.2 - 8); }
+      if (!tw.ready) M.saidReady = false;
       break;
     }
     case 'eat': {
@@ -484,7 +621,7 @@ function updateMantis(dt) {
   M.drink = ease(M.drink, wantDrink, 6);
   M.display = ease(M.display, wantDisp, wantDisp ? 9 : 4);
   M.headTurn = wantTurn;
-  if (M.state !== 'strike') M.strike = ease(M.strike, 0, 12);
+  if (M.state !== 'strike' && M.state !== 'watch') M.strike = ease(M.strike, 0, 12);
 }
 
 function doMolt() {
@@ -523,6 +660,7 @@ cv.addEventListener('pointerdown', e => {
     if (best) { G.drag = best; AU.sfx('pop'); }
     return;
   }
+  if (twOn()) { e.preventDefault(); twDown(p); return; } // 핀셋 모드: 하트·물건·사마귀 터치보다 먼저 (서로 엉키지 않게)
   // 하트
   for (const h of G.hearts) if (!h.dead && Math.hypot(h.x - p.x, h.y - p.y) < 11) { collectHeart(h); return; }
   // 알집 / 허물 / 똥
@@ -542,15 +680,16 @@ cv.addEventListener('pointerdown', e => {
   const ms = mSize();
   const onM = Math.hypot(p.x - M.head.x, p.y - M.head.y) < Math.max(9, ms * 0.18) || Math.hypot(p.x - M.body.x, p.y - M.body.y) < Math.max(10, ms * 0.28);
   if (onM && !G.mode) { petMantis(); return; }
-  if (G.mode === 'food' && G.foodSel) { dropPrey(G.foodSel, p.x, p.y); return; }
+  if (G.mode === 'food' && G.foodSel && S.feedMode !== 'tweez') { dropPrey(G.foodSel, p.x, p.y); return; }
   if (G.mode === 'spray') { G.spraying = true; G.sprayPos = p; G.sprayT = 0; return; }
   if (onM) { petMantis(); return; }
 });
 cv.addEventListener('pointermove', e => {
+  if (G.tw) twMove(scenePt(e));
   if (G.spraying) G.sprayPos = scenePt(e);
   if (G.drag) { const p = scenePt(e), r = decorRect(G.drag.id, S.decorX); S.decorX[G.drag.id] = Math.round(clamp(p.x - G.drag.off, 8 + r.w / 2, SW - 8 - r.w / 2)); }
 });
-const endSpray = () => { G.spraying = false; if (G.drag) { G.drag = null; AU.sfx('click'); save(); } };
+const endSpray = e => { if (G.tw && e && e.type !== 'pointerleave') twUp(scenePt(e)); G.spraying = false; if (G.drag) { G.drag = null; AU.sfx('click'); save(); } };
 cv.addEventListener('pointerup', endSpray); cv.addEventListener('pointercancel', endSpray); cv.addEventListener('pointerleave', endSpray);
 
 function petMantis() {
@@ -604,6 +743,7 @@ function update(dt) {
   }
   r.joy = clamp(r.joy - dt * 0.4, 0, 40);
   if (r.stage === 4) S.layT += dt;
+  twUpdate(dt);
   updateMantis(dt);
   updatePrey(dt);
   updateSpray(dt);
@@ -677,7 +817,7 @@ function handFrame() {
   if (M.groom > 0.5) return 7;
   if (M.drink > 0.5) return 8;
   if (M.walking) return [0, 1, 2, 3][Math.floor(M.walk * 0.9) % 4];
-  if (M.state === 'hunt') return 4;
+  if (M.state === 'hunt' || (M.state === 'watch' && G.tw && G.tw.ready)) return 4;
   return 0;
 }
 function drawHandMantis(x, y, ang) {
@@ -878,6 +1018,9 @@ function render() {
   ctx.globalAlpha = 1;
   drawLeaves();
   drawFxFancy();
+  // 사진 미션 중이고 먹는 중이면 사진기 버튼을 살짝 반짝 (새 경제·강제 없음)
+  const camHint = M.state === 'eat' && S.missions.some(m => m.id === 'photo' && m.prog < m.n);
+  if (camHint !== G.camHint) { G.camHint = camHint; $('#camBtn').classList.toggle('pulse', camHint); }
   // 반짝/금속 반짝이
   if ((r.shiny && r.showShiny) || sp.f.includes('metallic')) {
     if (Math.random() < 0.25) G.fx.push({ k: 'spark', x: M.body.x + rand(-mSize() * 0.4, mSize() * 0.3), y: M.body.y + rand(-mSize() * 0.3, 6), vx: 0, vy: -4, life: 0.5, c: r.shiny ? '#fff4a0' : '#b0fff0' });
@@ -918,6 +1061,7 @@ function render() {
     for (let i = 0; i < 16; i++) { const x = 18 + i * 22, y = 15 + Math.sin(i * 1.3) * 2 + 2; const on = Math.sin(G.t * 2.5 + i * 1.1) > -0.3; ctx.fillStyle = '#3a3430'; ctx.fillRect(x - 11, y - 1, 22, 1); ctx.fillStyle = on ? ['#ffe070', '#ff9ad0', '#9ae0ff'][i % 3] : '#7a7060'; ctx.fillRect(x - 1, y, 3, 3); if (on && night) { ctx.fillStyle = 'rgba(255,230,140,0.15)'; ctx.fillRect(x - 3, y - 2, 7, 7); } }
     ctx.globalCompositeOperation = 'source-over';
   }
+  drawTweezers(); // 핀셋·준비 신호는 밤 어둡기 위(UI 층)에 그려서 잘 보이게
   // 분무기 커서
   if (G.mode === 'spray' && G.sprayPos && G.spraying) { ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.strokeRect(Math.round(G.sprayPos.x) - 6.5, Math.round(G.sprayPos.y) - 6.5, 13, 13); }
   ctx.restore();
@@ -974,11 +1118,12 @@ function hudDots() {
 // ---------- 도구 ----------
 function setMode(m) {
   G.mode = G.mode === m ? null : m;
+  if (G.tw && G.mode !== 'food') twCancel();
   $$('.tool').forEach(b => b.classList.toggle('on', b.dataset.tool === G.mode));
   cv.className = G.mode || '';
   $('#foodTray').hidden = G.mode !== 'food' && G.mode !== 'arrange';
   $('.tools').hidden = G.mode === 'food' || G.mode === 'arrange';
-  $('#modeHint').textContent = G.mode === 'food' ? (G.foodSel ? `${PREY_BY_ID[G.foodSel].ko}: 테라리움을 눌러서 넣어요` : '먹이를 고르세요') : G.mode === 'spray' ? '누른 채로 움직이면 물을 뿌려요' : G.mode === 'arrange' ? '장식을 꾹 눌러 옆으로 끌어서 옮겨요' : '';
+  $('#modeHint').textContent = G.mode === 'food' ? (G.foodSel ? foodHint() : '먹이를 고르세요') : G.mode === 'spray' ? '누른 채로 움직이면 물을 뿌려요' : G.mode === 'arrange' ? '장식을 꾹 눌러 옆으로 끌어서 옮겨요' : '';
   if (G.mode === 'food') renderTray();
   if (G.mode === 'arrange') $('#foodTray').innerHTML = `<button class="prey back" data-back-tray="1"><img class="px" src="${icon('decor')}" alt=""><b>완료</b><small>저장</small></button><button class="prey" data-arrange-reset="1"><b>되돌리기</b><small>처음 자리</small></button><div class="arr-tip">반짝이는 상자가 옮길 수 있는 장식이에요. 손가락으로 끌어서 원하는 곳에 놓아 보세요!</div>`;
 }
@@ -991,11 +1136,28 @@ function renderTray() {
       <img class="px" src="${preyImg(p.id)}" alt=""><b>${p.ko}</b>
       ${lock ? `<small>${STAGES[p.minStage].short}부터</small>` : `<span class="pr"><img class="px" src="${icon('coin')}" alt="">${p.price}</span>`}</button>`;
   }).join('');
-  $('#modeHint').textContent = `${PREY_BY_ID[G.foodSel].ko}: 테라리움을 눌러서 넣어요`;
+  // 먹이 주는 방법: 간편(떨어뜨리기) / 핀셋(직접 먹여 주기)
+  const tw = S.feedMode === 'tweez';
+  let side = `<div class="feedmode" role="group" aria-label="먹이 주는 방법">
+    <button class="fm ${tw ? '' : 'on'}" data-feedmode="drop" aria-pressed="${!tw}"><b>간편</b><small>톡 떨어뜨리기</small></button>
+    <button class="fm ${tw ? 'on' : ''}" data-feedmode="tweez" aria-pressed="${tw}"><img class="px" src="${icon('tweezers')}" alt=""><b>핀셋</b><small>직접 먹여 주기</small></button></div>`;
+  if (G.tw) side += `<div class="twbtns"><button class="twgo ${G.tw.ready ? 'ready' : ''}" data-twgo="1"><b>놓기</b><small class="kbd">스페이스</small></button><button class="twno" data-twno="1"><b>취소</b><small class="kbd">Esc</small></button></div>`;
+  $('#foodTray .back').insertAdjacentHTML('afterend', side); // 휴대폰에서도 스크롤 없이 보이게 맨 앞쪽에
+  $('#modeHint').textContent = foodHint();
+}
+function foodHint() {
+  const n = PREY_BY_ID[G.foodSel].ko;
+  return S.feedMode === 'tweez' ? `${n}: 테라리움을 눌러 핀셋으로 집어요 (키보드: Enter)` : `${n}: 테라리움을 눌러서 넣어요`;
 }
 $('#foodTray').addEventListener('click', e => {
   if (e.target.closest('[data-back-tray]')) { AU.sfx('click'); const m = G.mode; setMode(m); if (m === 'arrange') { save(); toast('장식 자리를 저장했어요!', '', 1600); } return; }
-  if (e.target.closest('[data-arrange-reset]')) { S.decorX = {}; AU.sfx('click'); save(); return; } const b = e.target.closest('[data-prey]'); if (!b || b.disabled) return; G.foodSel = b.dataset.prey; AU.sfx('click'); renderTray(); });
+  if (e.target.closest('[data-arrange-reset]')) { S.decorX = {}; AU.sfx('click'); save(); return; } const fm = e.target.closest('[data-feedmode]');
+  if (fm) { if (S.feedMode !== fm.dataset.feedmode) { twCancel(); S.feedMode = fm.dataset.feedmode; save(); } AU.sfx('click'); renderTray(); return; }
+  if (e.target.closest('[data-twgo]')) { twRelease(); return; }
+  if (e.target.closest('[data-twno]')) { twCancel('먹이를 내려놓았어요. 동전은 그대로예요'); return; }
+  const b = e.target.closest('[data-prey]'); if (!b || b.disabled) return; G.foodSel = b.dataset.prey; AU.sfx('click');
+  if (G.tw) { const why = twBlocked(G.foodSel); if (why) { toast(why, '', 1600); twCancel(); } else G.tw.pid = G.foodSel; } // 들고 있는 먹이만 바꿔요
+  renderTray(); });
 $('.tools').addEventListener('click', e => {
   const b = e.target.closest('[data-tool]'); if (!b) return;
   AU.init(); AU.sfx('click');
@@ -1031,7 +1193,23 @@ function closeModal() { modal.hidden = true; modalKind = null; G.paused = false;
 $('#closeBtn').addEventListener('click', () => { AU.sfx('click'); if (modalKind === 'opening') return; closeModal(); });
 modal.addEventListener('click', e => { if (e.target === modal && modalKind !== 'opening') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden && modalKind !== 'opening') closeModal(); });
+// 핀셋 키보드 조작: Enter/스페이스 = 집기·놓기, 화살표 = 옮기기, Esc = 취소 (한 번 더 누르면 먹이 선반 닫기)
+document.addEventListener('keydown', e => {
+  if (!twOn() || !modal.hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  const tag = (document.activeElement && document.activeElement.tagName) || '';
+  const k = e.key;
+  if (k === 'Escape') { e.preventDefault(); if (G.tw) twCancel('먹이를 내려놓았어요. 동전은 그대로예요'); else setMode('food'); return; }
+  if (k === 'Enter' || k === ' ') {
+    if (!G.tw && /^(BUTTON|INPUT|TEXTAREA|SELECT|A)$/.test(tag)) return; // 버튼 위에선 버튼 동작 그대로
+    e.preventDefault(); AU.init();
+    if (!G.tw) { if (twStart(192, 100)) G.tw.kb = true; } else twRelease();
+    return;
+  }
+  const d = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, -6], ArrowDown: [0, 6] }[k];
+  if (d && G.tw) { e.preventDefault(); G.tw.tx += d[0]; G.tw.ty += d[1]; twClampPos(G.tw); }
+});
 function openModal(kind, arg) {
+  if (G.tw) twCancel();
   modalKind = kind; modal.hidden = false;
   $('#closeBtn').style.visibility = kind === 'opening' ? 'hidden' : 'visible';
   const fn = { shop: viewShop, gacha: viewGacha, dex: viewDex, detail: viewDetail, mission: viewMission, help: viewHelp }[kind];
@@ -1446,5 +1624,5 @@ const boot = () => {
 };
 // 글꼴과 픽셀 아틀라스를 기다렸다가 시작 (너무 오래 걸리면 그냥 시작)
 Promise.race([Promise.all([document.fonts && document.fonts.load ? document.fonts.load(FONT) : 0, ART.load]), new Promise(r => setTimeout(r, 2500))]).then(boot, boot);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S && S.active) save(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (G.tw) twCancel(); if (S && S.active) save(); } });
 }
