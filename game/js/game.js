@@ -24,7 +24,7 @@ SPECIES.forEach((sp, i) => { sp.grp = i < 6 ? 'korea' : i < 22 ? 'asia' : i < 40
 let S = null;
 function freshState() {
   return { v: 1, coins: 40, tickets: 0, owned: {}, active: null, theme: 'forest', themes: ['forest'], decor: {}, decorOwned: {},
-    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [], feedMode: 'drop', twHint: 0 };
+    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [], feedMode: 'drop', twHint: 0, volMusic: 0.6, volSfx: 0.8, dayMode: 'auto' };
 }
 function load() {
   try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const s = JSON.parse(raw); if (s && s.v === 1) return Object.assign(freshState(), s); } } catch (e) { /* 저장소 없음 */ }
@@ -41,39 +41,69 @@ function newRec(id, shiny) {
 
 // ---------- 소리 ----------
 const AU = {
-  ctx: null, master: null,
+  // 소리 길: 효과(sfxBus)·음악(musBus) → master(전체 음소거) → 스피커. 모든 음량 변화는 부드럽게(setTargetAtTime)
+  ctx: null, master: null, sfxBus: null, musBus: null, buf: {}, src: {},
+  FILES: ['strike', 'munch', 'miss'], // 교체 접점: assets/sfx/<이름>.ogg (+ .wav 예비). 못 읽으면 합성 소리
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {}); return; }
+    if (this.ctx) { if (this.ctx.state === 'suspended' && document.visibilityState === 'visible') this.ctx.resume().catch(() => {}); return; }
     try {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-      this.master = this.ctx.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ctx.destination);
-      this.startMusic();
+      const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.master = c.createGain(); this.master.gain.value = S && S.sound ? 0.5 : 0; this.master.connect(c.destination);
+      this.sfxBus = c.createGain(); this.sfxBus.gain.value = this.vol('sfx'); this.sfxBus.connect(this.master);
+      this.musBus = c.createGain(); this.musBus.gain.value = 0; this.musBus.connect(this.master);
+      this.load();
+      MUS.start();
     } catch (e) { this.ctx = null; }
+  },
+  vol(k) { const v = S && (k === 'sfx' ? S.volSfx : S.volMusic); return typeof v === 'number' ? clamp(v, 0, 1) : (k === 'sfx' ? 0.8 : 0.6); },
+  apply() { // 설정이 바뀌면 호출: 튀지 않게 0.03~0.25초에 걸쳐 바뀜
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(S.sound ? 0.5 : 0, t, 0.03);
+    this.sfxBus.gain.setTargetAtTime(this.vol('sfx'), t, 0.03);
+    MUS.tick();
+  },
+  load() {
+    const c = this.ctx, au = document.createElement('audio'), ogg = !!(au.canPlayType && au.canPlayType('audio/ogg; codecs="vorbis"'));
+    const dec = ab => new Promise((res, rej) => { try { const pr = c.decodeAudioData(ab, res, rej); if (pr && pr.then) pr.then(res, rej); } catch (e) { rej(e); } });
+    const get = (n, ext) => fetch(`assets/sfx/${n}.${ext}`).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(dec);
+    for (const n of this.FILES) {
+      this.src[n] = 'synth';
+      (ogg ? get(n, 'ogg').then(b => [b, 'ogg']).catch(() => get(n, 'wav').then(b => [b, 'wav'])) : get(n, 'wav').then(b => [b, 'wav']))
+        .then(([b, k]) => { this.buf[n] = b; this.src[n] = k; }).catch(() => { this.src[n] = 'synth'; });
+    }
+  },
+  play(name, v = 1) { // 받은 소리 재생. 아직 없으면 false → 합성으로 대체
+    const b = this.buf[name]; if (!this.ctx || !S || !S.sound || !b) return false;
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), g = c.createGain();
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + 0.004); // 4ms 페이드인: 시작 '틱' 방지
+    s.buffer = b; s.connect(g); g.connect(this.sfxBus); s.start(t);
+    return true;
   },
   tone(f, d = 0.1, type = 'square', v = 0.08, delay = 0, slide = 0) {
     if (!this.ctx || !S || !S.sound) return;
     const t0 = this.ctx.currentTime + delay, o = this.ctx.createOscillator(), g = this.ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t0); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, f + slide), t0 + d);
-    g.gain.setValueAtTime(v, t0); g.gain.exponentialRampToValueAtTime(0.0008, t0 + d);
-    o.connect(g); g.connect(this.master); o.start(t0); o.stop(t0 + d + 0.02);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(v, t0 + 0.003); g.gain.exponentialRampToValueAtTime(0.0008, t0 + d);
+    o.connect(g); g.connect(this.sfxBus); o.start(t0); o.stop(t0 + d + 0.02);
   },
   noise(d = 0.1, v = 0.08, hp = 1000, delay = 0) {
     if (!this.ctx || !S || !S.sound) return;
     const t0 = this.ctx.currentTime + delay, n = Math.floor(this.ctx.sampleRate * d);
     const buf = this.ctx.createBuffer(1, n, this.ctx.sampleRate), ch = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    for (let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / n) * Math.min(1, i / 60);
     const src = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
     f.type = 'highpass'; f.frequency.value = hp; g.gain.value = v;
-    src.buffer = buf; src.connect(f); f.connect(g); g.connect(this.master); src.start(t0);
+    src.buffer = buf; src.connect(f); f.connect(g); g.connect(this.sfxBus); src.start(t0);
   },
   sfx(name) {
     switch (name) {
       case 'coin': this.tone(988, 0.06, 'square', 0.05); this.tone(1319, 0.14, 'square', 0.05, 0.06); break;
       case 'pop': this.tone(660, 0.08, 'triangle', 0.1, 0, 300); break;
       case 'click': this.tone(520, 0.04, 'square', 0.04); break;
-      case 'strike': this.noise(0.08, 0.12, 2500); this.tone(220, 0.08, 'sawtooth', 0.05, 0, -120); break;
-      case 'miss': this.tone(330, 0.18, 'triangle', 0.08, 0, -160); break;
-      case 'munch': for (let i = 0; i < 3; i++) this.noise(0.04, 0.06, 1800, i * 0.13); break;
+      case 'strike': if (!this.play('strike', 0.5)) { this.noise(0.08, 0.12, 2500); this.tone(220, 0.08, 'sawtooth', 0.05, 0, -120); } break; // 휙! (받은 OGG → 없으면 합성)
+      case 'miss': if (!this.play('miss', 0.55)) this.tone(330, 0.18, 'triangle', 0.08, 0, -160); break;
+      case 'munch': if (!this.play('munch', 0.9)) for (let i = 0; i < 3; i++) this.noise(0.04, 0.06, 1800, i * 0.13); break; // 냠·냠·냠
       case 'spray': this.noise(0.18, 0.05, 4000); break;
       case 'drink': this.tone(880, 0.05, 'sine', 0.08); this.tone(1100, 0.06, 'sine', 0.06, 0.07); break;
       case 'heart': this.tone(784, 0.08, 'triangle', 0.08); this.tone(1046, 0.12, 'triangle', 0.08, 0.08); break;
@@ -85,28 +115,99 @@ const AU = {
       case 'no': this.tone(200, 0.15, 'square', 0.05); break;
       case 'wow': this.tone(300, 0.3, 'sawtooth', 0.04, 0, 500); this.tone(90, 0.2, 'sine', 0.12, 0, -30); break;
       case 'shutter': this.noise(0.04, 0.12, 3000); this.noise(0.06, 0.08, 1500, 0.07); this.tone(1800, 0.03, 'square', 0.03, 0.07); break;
-      case 'ready': this.tone(988, 0.06, 'triangle', 0.07); this.tone(1319, 0.09, 'triangle', 0.06, 0.06); break;
+      case 'ready': this.tone(988, 0.08, 'sine', 0.14); this.tone(1319, 0.18, 'sine', 0.12, 0.09); this.tone(2637, 0.05, 'sine', 0.02, 0.09); break; // 띵-딩 (맑은 두 음, 올라감)
       case 'tick': this.tone(1568 + Math.random() * 200, 0.03, 'square', 0.022); break;
       case 'thud': this.tone(110, 0.12, 'sine', 0.16, 0, -50); this.noise(0.05, 0.07, 700); break;
     }
   },
-  startMusic() {
-    const scale = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
-    let idx = 4, beat = 0;
-    const step = () => {
-      if (this.ctx && S && S.sound && S.music && document.visibilityState === 'visible') {
-        const night = isNight();
-        const base = night ? 196 : 262;
-        if (Math.random() < 0.7) {
-          idx = clamp(idx + Math.floor(rand(-2, 3)), 0, scale.length - 1);
-          this.tone(base * Math.pow(2, scale[idx] / 12), 0.5, 'triangle', 0.028);
-        }
-        if (beat % 4 === 0) this.tone(base / 2 * Math.pow(2, pick([0, 5, 7, -3]) / 12), 0.9, 'sine', 0.035);
-        beat++;
-      }
-      setTimeout(step, isNight() ? 620 : 460);
-    };
-    setTimeout(step, 600);
+  vis() { // 탭 숨김: 음악을 부드럽게 줄이고 잠깐 뒤 멈춤. 다시 보이면 이어서
+    if (!this.ctx) return;
+    if (document.visibilityState === 'hidden') { MUS.tick(); clearTimeout(this.susT); this.susT = setTimeout(() => { if (document.visibilityState === 'hidden') this.ctx.suspend().catch(() => {}); }, 400); }
+    else { clearTimeout(this.susT); this.ctx.resume().catch(() => {}); MUS.tick(); }
+  },
+};
+
+// ---------- 배경 음악 (직접 편곡, 공통 모티프) ----------
+// 모티프(C 펜타토닉): 미-솔-라-솔-미-레-도. 낮은 나무 건반 8분음 + 가벼운 화음, 밤은 같은 모티프를 반으로 느리게·한 옥타브 아래 종소리 + 넓은 여백 + 풀벌레.
+// 8마디(64스텝) 루프. Web Audio 시계로 0.35초 앞까지 미리 예약 → 반복 이음새·전환에서 끊김/튐 없음. 한 번에 하나의 스케줄러만.
+const MUS = {
+  // 멜로디: 반음 단위(C5=0), null=쉼표. 마디당 8스텝
+  MEL: [4, null, 7, 9, 7, null, 4, 2, 0, null, null, 2, 4, null, null, null,
+        4, null, 7, 9, 12, null, 9, 7, 9, null, null, 7, 4, null, null, null,
+        4, null, 7, 9, 7, null, 4, 2, 0, null, 2, 4, 2, null, null, null,
+        -3, null, 0, 2, 4, null, 7, null, 0, null, null, null, null, null, null, null],
+  CH_DAY: [[0, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14], [0, 4, 7], [9, 12, 16], [2, 5, 9], [7, 11, 14]],   // C Am F G C Am Dm G
+  CH_NIGHT: [[9, 12, 16], [5, 9, 12], [0, 4, 7], [7, 11, 14], [9, 12, 16], [5, 9, 12], [2, 5, 9], [4, 7, 11]], // Am F C G Am F Dm Em
+  GAIN: 1.4, // 음악 전체 크기 (효과음보다 약 9dB 작게)
+  STEP: { day: 0.3, night: 0.5 }, // 8분음 길이(초): 낮 100bpm, 밤 60bpm
+  mode: null, step: 0, next: 0, timer: null, gains: {}, forced: null, live: 0, notes: 0, ticks: 0,
+  hz(semi, base = 523.25) { return base * Math.pow(2, semi / 12); },
+  start() { // 여러 번 불러도 스케줄러는 하나
+    if (this.timer || !AU.ctx) return;
+    const c = AU.ctx;
+    for (const m of ['day', 'night']) { const g = this.gains[m] = c.createGain(); g.gain.value = 0; g.connect(AU.musBus); }
+    this.timer = setInterval(() => this.tick(), 90);
+    this.tick();
+  },
+  wanted() { return !!(AU.ctx && S && S.sound && S.music && document.visibilityState === 'visible'); },
+  want() { return this.forced || (night ? 'night' : 'day'); },
+  tick() {
+    const c = AU.ctx; if (!c || !this.timer) return;
+    this.ticks++;
+    const t = c.currentTime, on = this.wanted();
+    AU.musBus.gain.setTargetAtTime(on ? AU.vol('music') * MUS.GAIN : 0, t, on ? 0.6 : 0.12);
+    if (!on) { this.next = 0; return; }
+    const m = this.want();
+    if (m !== this.mode) { // 낮↔밤: 2초 크로스페이드, 새 곡은 첫 마디부터
+      if (this.mode) this.gains[this.mode].gain.setTargetAtTime(0, t, 0.7);
+      this.gains[m].gain.cancelScheduledValues(t); this.gains[m].gain.setValueAtTime(this.gains[m].gain.value, t);
+      this.gains[m].gain.setTargetAtTime(1, t, 0.7);
+      this.mode = m; this.step = 0; this.next = t + 0.08;
+    }
+    if (this.next < t) this.next = t + 0.05; // 탭이 잠깐 멈췄다 와도 밀린 음을 몰아 치지 않음
+    while (this.next < t + 0.35) { this.sched(c, this.gains[m], m, this.step, this.next); this.next += this.STEP[m]; this.step = (this.step + 1) % 64; }
+  },
+  // 한 스텝 예약 (오프라인 렌더에서도 그대로 씀)
+  sched(c, d, m, i, t) {
+    const bar = i >> 3, k = i & 7, mel = this.MEL[i];
+    if (m === 'day') {
+      if (mel !== null) this.wood(c, d, this.hz(mel), t, 0.05);
+      const ch = this.CH_DAY[bar];
+      if (k === 0 || k === 4) this.bass(c, d, this.hz(ch[0] - 24), t, 0.06);
+      if (k === 2 || k === 6) ch.forEach((n, j) => this.pluck(c, d, this.hz(n - 12), t + j * 0.012, 0.012));
+    } else {
+      if (mel !== null && (k % 2 === 0 || k === 3)) this.bell(c, d, this.hz(mel - 12), t, 0.045);
+      const ch = this.CH_NIGHT[bar];
+      if (k === 0) ch.forEach((n, j) => this.pad(c, d, this.hz(n - 24), t, this.STEP.night * 8, 0.0075 - j * 0.0012));
+      if (k === 5 && (bar % 2 === 1)) this.cricket(c, d, t);
+    }
+  },
+  osc(c, d, type, f, t, a, peak, dec, stop) {
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0003, t + dec);
+    o.connect(g); g.connect(d); o.start(t); o.stop(t + stop);
+    this.live++; this.notes++; o.onended = () => { this.live--; o.disconnect(); g.disconnect(); };
+  },
+  wood(c, d, f, t, v) { this.osc(c, d, 'sine', f, t, 0.004, v, 0.42, 0.45); this.osc(c, d, 'sine', f * 3.97, t, 0.002, v * 0.3, 0.06, 0.08); }, // 따뜻한 나무 건반
+  bass(c, d, f, t, v) { this.osc(c, d, 'triangle', f, t, 0.01, v, 0.5, 0.55); },
+  pluck(c, d, f, t, v) { this.osc(c, d, 'triangle', f, t, 0.005, v, 0.28, 0.3); },
+  bell(c, d, f, t, v) { this.osc(c, d, 'sine', f, t, 0.02, v, 1.9, 2.0); this.osc(c, d, 'sine', f * 2.76, t, 0.01, v * 0.12, 0.7, 0.75); },
+  pad(c, d, f, t, len, v) { // 느리게 부풀었다 사라지는 화음 (끝은 다음 마디와 겹쳐 이어짐)
+    for (const det of [1, 1.004]) {
+      const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f * det;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + len * 0.35); g.gain.setValueAtTime(v, t + len * 0.7); g.gain.linearRampToValueAtTime(0, t + len + 0.6);
+      o.connect(g); g.connect(d); o.start(t); o.stop(t + len + 0.7);
+      this.live++; this.notes++; o.onended = () => { this.live--; o.disconnect(); g.disconnect(); };
+    }
+  },
+  cricket(c, d, t) { for (let j = 0; j < 3; j++) this.osc(c, d, 'sine', 4300, t + j * 0.07, 0.006, 0.006, 0.04, 0.05); },
+  // 들어 보기·테스트용: 루프를 오프라인으로 그려서 Float32 배열로
+  async render(m, bars = 8, rate = 22050) {
+    const len = bars * 8 * this.STEP[m] + 2.5, oc = new OfflineAudioContext(1, Math.ceil(len * rate), rate), g = oc.createGain();
+    g.gain.value = this.GAIN * 0.6 * 0.5; g.connect(oc.destination);
+    for (let i = 0; i < bars * 8; i++) this.sched(oc, g, m, i % 64, 0.05 + i * this.STEP[m]);
+    return (await oc.startRendering()).getChannelData(0);
   },
 };
 
@@ -155,6 +256,7 @@ const SPR = {
 
 let night = false;
 function isNight() { const h = new Date().getHours(); return h >= 20 || h < 6; }
+function sceneNight() { return S && S.dayMode === 'day' ? false : S && S.dayMode === 'night' ? true : isNight(); } // 설정: 시간대 따라/낮/밤
 
 // ---------- 런타임 ----------
 const G = { t: 0, prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60, shake: 0, hitstop: 0, flash: 0, amb: null };
@@ -203,6 +305,8 @@ function fxConfetti(x, y, n = 30) {
   for (let i = 0; i < n; i++) { const a = rand(-Math.PI * 0.9, -Math.PI * 0.1), v = rand(50, 110); G.fx.push({ k: 'confetti', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(1.4, 2.4), c: pick(cols), g: 90, drag: 0.97, spin: rand(0, 6), w: rand(8, 16) }); }
 }
 function fxPillar(x, y, c = '#fff6c0') { G.fx.push({ k: 'pillar', x, y, life: 1.6, max: 1.6, c }); }
+function fxSnap(x, y, dir) { if (!RM) G.fx.push({ k: 'snap', x, y, dir, life: 0.14, max: 0.14 }); } // 낚아채기: 짧은 속도선
+function fxCrumb(x, y, c) { if (RM) return; for (let i = 0; i < 2; i++) G.fx.push({ k: 'crumb', x: x + rand(-1.5, 1.5), y, vx: rand(-8, 8), vy: rand(-12, -4), g: 70, life: 0.55, c }); } // 냠냠: 부스러기
 function fxBang(x, y) { G.fx.push({ k: 'bang', x, y, life: 1.1, max: 1.1 }); }
 function hitStop(t = 0.08, shake = 1.5) { G.hitstop = Math.max(G.hitstop, t); if (!RM) G.shake = Math.max(G.shake, shake); }
 function coinFly(x, y, n) {
@@ -308,6 +412,7 @@ function updatePrey(dt) {
 // 흐름: 핀셋 들기(돈 안 냄) → 끌거나 탭해서 옮기기 → 사마귀가 따라봄 → 가까우면 '준비' 신호
 //       → 손 떼기/놓기 버튼/스페이스 → 이때 딱 한 번 돈을 내고 기존 사냥(strike)→먹기→하트 흐름으로.
 //       취소·엉뚱한 곳에 떼기·배부름·쉬는 중이면 돈을 쓰지 않아요.
+const PREY_CRUMB = { fruitfly: '#d24e42', mealworm: '#e0b060', cricket: '#8a5a30', housefly: '#5a5a6a', moth: '#c8b490', hopper: '#7aa040' };
 const RM = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); // 움직임 줄이기 설정
 const TW = {
   READY_GRACE: 0.7,   // 준비 신호가 뜬 뒤 살짝 벗어나도 이만큼은 '준비'로 봐 줘요 (관대한 타이밍)
@@ -397,6 +502,29 @@ function twUp(p) {
   tw.drag = false;
   if (wasDrag && moved) { if (tw.ready) twRelease(); } // 끌다가 손을 뗌: 준비됐으면 놓기, 아니면 그 자리에 들고 있기
   else if (tw.tapTip) twRelease(); // 들고 있는 핀셋을 톡 = 놓기 시도
+}
+// 받은 초파리 프레임 (RGBA 3×3, 이동 2장 / 먹히는 중 3장). 교체 접점: assets/prey/fruitfly_move.png, fruitfly_eaten.png
+// 못 읽으면(file://, 404, 크기 이상) 예전 코드 그림(drawPrey) 그대로
+const FLY = { move: null, eaten: null };
+for (const k of ['move', 'eaten']) {
+  const im = new Image();
+  im.onload = () => { try {
+    if (im.height < 2 || im.width % im.height) return;
+    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+    FLY[k] = { px: new Uint32Array(x.getImageData(0, 0, c.width, c.height).data.buffer), w: im.width, s: im.height, n: im.width / im.height };
+  } catch (e) { FLY[k] = null; } };
+  im.src = `assets/prey/fruitfly_${k}.png`;
+}
+function blitFly(B, k, f, x, y, flip) {
+  const F = FLY[k]; if (!F) return false;
+  const s = F.s, X = Math.round(x - (s >> 1)), Y = Math.round(y - (s >> 1)); f = Math.max(0, Math.min(F.n - 1, f));
+  for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) { const c = F.px[j * F.w + f * s + (flip ? s - 1 - i : i)]; if (c >>> 24) B.px(X + i, Y + j, c); }
+  return true;
+}
+function drawHeld(x, y, fl) { // 먹는 중인 먹이: 초파리는 받은 3장 프레임(점점 작아짐), 나머지는 기존처럼 작아지기
+  const k = M.st / (M.eatDur || 1);
+  if (M.held === 'fruitfly' && blitFly(dyn, 'eaten', Math.floor(k * 3), x, y, fl > 0)) return;
+  drawPrey(dyn, M.held, x, y, G.t, fl, Math.max(0.35, 1 - k * 0.7));
 }
 const TW_PREY = {};
 function drawTweezers() {
@@ -521,7 +649,7 @@ function updateMantis(dt) {
           M.held = p.type; M.misses = 0;
           const pr = PREY_BY_ID[p.type];
           M.eatDur = 2.6 + pr.full / 12; fxBurst(M.claw.x, M.claw.y, 8, ['#ffffff', '#ffe070'], 36);
-          hitStop(0.07 + pr.full / 300, 1 + pr.full / 12); AU.sfx('thud'); if (!RM) G.flash = 0.12; fxRing(M.claw.x, M.claw.y, '#fffbe0', 10 + pr.full, 0.22);
+          hitStop(0.07 + pr.full / 300, 1 + pr.full / 12); AU.sfx('thud'); fxSnap(M.claw.x, M.claw.y, M.flip); if (!RM) G.flash = 0.12; fxRing(M.claw.x, M.claw.y, '#fffbe0', 10 + pr.full, 0.22);
           fxGlow(M.claw.x, M.claw.y, 5, ['#fff6b0', '#ffffff'], 26, 0.5, 0);
           if (pr.id === 'moth' || pr.id === 'hopper') mission('catchBig', 1);
           if (p.tw) { say(pick(['잡았다!', '핀셋 최고!', '냠!']), 1.2); if (!S.twHint2) { S.twHint2 = 1; setTimeout(() => toast('잘했어요! 먹는 동안 위쪽 <b>사진기</b>로 찰칵 찍을 수도 있어요', 'tip', 3200), 500); } }
@@ -552,7 +680,7 @@ function updateMantis(dt) {
     case 'eat': {
       wantHold = 1; M.walking = false;
       M.headAng = ease(M.headAng, 0.35, 4);
-      if (Math.floor(M.st * 2.5) !== Math.floor((M.st - dt) * 2.5)) AU.sfx('munch');
+      if (Math.floor(M.st / 0.9) !== Math.floor((M.st - dt) / 0.9)) { AU.sfx('munch'); fxCrumb(M.claw.x, M.claw.y, PREY_CRUMB[M.held] || '#c8a060'); if (M.st < 0.1) fxText(M.head.x, M.head.y - mSize() * 0.2 - 6, '냠냠', '#fff2c0'); } // 냠·냠·냠 … 쉼 (0.9초 리듬)
       if (M.st > M.eatDur) {
         const pr = PREY_BY_ID[M.held];
         r.full = clamp(r.full + pr.full, 0, 100); r.xp += pr.xp; r.joy = clamp(r.joy + 18, 0, 40);
@@ -792,7 +920,7 @@ function update(dt) {
   G.factT -= dt;
   if (G.factT <= 0) { G.factT = rand(80, 130); toast('알고 있었나요? ' + FACTS[S.seenFacts++ % FACTS.length], 'tip', 6000); }
   // 밤
-  if (Math.floor(G.t) % 30 === 0 && Math.floor(G.t - dt) % 30 !== 0) night = isNight();
+  if (Math.floor(G.t) % 30 === 0 && Math.floor(G.t - dt) % 30 !== 0) night = sceneNight();
   updateAmbient(dt);
   saveT += dt; if (saveT > 5) { saveT = 0; save(); }
   hudBars(md);
@@ -824,7 +952,7 @@ function drawHandMantis(x, y, ang) {
   const k = handFrame(), f = HAND_FRAMES[k], fl = M.flip;
   blitSprXf(dyn, 'hand' + k, x, y, f.ox, f.oy, fl, ang);
   const head = xfPt(x, y, f.head, fl, ang), claw = xfPt(x, y, f.claw, fl, ang), body = xfPt(x, y, f.body, fl, ang);
-  if (M.held) drawPrey(dyn, M.held, claw.x - fl * 2, claw.y - 1, G.t, -fl, Math.max(0.35, 1 - M.st / (M.eatDur || 1) * 0.7));
+  if (M.held) drawHeld(claw.x - fl * 2, claw.y - 1, -fl);
   return { head, claw, body };
 }
 
@@ -864,6 +992,87 @@ function updateAmbient(dt) {
   a.flakes = a.flakes.filter(f => f.y < FLOOR + 2);
 }
 const grassB = new PixBuf(SW, 16), grassCv = document.createElement('canvas'); grassCv.width = SW; grassCv.height = 16;
+// ---------- 빛 (v3.3 살아 있는 테라리움) ----------
+// 배경만 따로 보정(캐시) → 사마귀·먹이는 그 위에 또렷하게. 밤엔 배경은 깊게, 주인공은 살짝만 어둡게. 글자·하트는 밤 처리 뒤에 그려 가리지 않음.
+const LIGHT = { forestOnly: true, moon: [322, 34] }; // 교체 접점: 달 위치, 숲 전용 보정 여부
+const GRADE = new WeakMap();
+function gradedBg(src) {
+  let m = GRADE.get(src); if (!m) GRADE.set(src, m = {});
+  const k = (night ? 'n' : 'd') + S.theme;
+  if (m[k]) return m[k];
+  const c = document.createElement('canvas'); c.width = SW; c.height = SH;
+  const x = c.getContext('2d'); x.drawImage(src, 0, 0);
+  const forest = S.theme === 'forest' || !LIGHT.forestOnly;
+  const box = (fill, op, a = 1) => { x.globalCompositeOperation = op; x.globalAlpha = a; x.fillStyle = fill; x.fillRect(6, 12, SW - 12, 194); x.globalAlpha = 1; };
+  if (!night) {
+    if (forest) {
+      x.globalCompositeOperation = 'overlay'; x.globalAlpha = 0.55; x.drawImage(src, 0, 0); x.globalAlpha = 1; // 층 사이 대비 ↑ (뿌연 민트빛 걷어 내기)
+      let g = x.createLinearGradient(0, 12, 0, 206); g.addColorStop(0, '#fffaf0'); g.addColorStop(0.5, '#eef2dc'); g.addColorStop(1, '#a9bc92');
+      box(g, 'multiply'); // 아래로 갈수록 깊은 숲 그늘
+      g = x.createRadialGradient(70, 4, 6, 70, 4, 250); g.addColorStop(0, 'rgba(255,226,150,0.85)'); g.addColorStop(1, 'rgba(255,226,150,0)');
+      box(g, 'soft-light'); // 왼쪽 위 해에서 오는 따뜻한 빛
+      g = x.createRadialGradient(192, 120, 120, 192, 120, 260); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(40,60,30,0.28)');
+      box(g, 'source-over'); // 가장자리 살짝 어둡게 → 가운데 사마귀에 눈이 감
+    }
+  } else {
+    box('#808080', 'saturation', 0.4); // 밤: 채도 낮추고
+    box('#56649c', 'multiply');       // 배경만 깊은 남색으로
+    if (forest) {
+      const [mx, my] = LIGHT.moon;
+      x.globalCompositeOperation = 'screen';
+      let g = x.createRadialGradient(mx, my, 4, mx, my, 70); g.addColorStop(0, 'rgba(170,190,255,0.42)'); g.addColorStop(1, 'rgba(170,190,255,0)');
+      x.fillStyle = g; x.fillRect(mx - 70, 12, 140, 110);
+      x.globalCompositeOperation = 'source-over';
+      const P = new PixBuf(20, 20); P.circle(10, 10, 7, u32('#eef2ff')); P.circle(12.5, 8.5, 6, u32('#cfd8f4')); P.circle(13, 8, 5.2, u32('#eef2ff', 0)); // 하얀 달 + 그늘진 초승 테두리
+      P.px(7, 11, u32('#d4dcf4')); P.px(9, 13, u32('#d4dcf4')); P.px(6, 8, u32('#d4dcf4'));
+      x.drawImage(P.toCanvas(), mx - 10, my - 10);
+      x.fillStyle = 'rgba(160,180,240,0.4)'; // 가지 윗면에 달빛 테두리 1px
+      for (let t = 0; t < SURF[1].len; t += 1) { const q = surfPos(1, t); x.fillRect(Math.round(q.x), Math.round(q.y) - 1, 1, 1); }
+    }
+  }
+  x.globalCompositeOperation = 'source-over';
+  return (m[k] = c);
+}
+// 낮: 잎 사이로 내려앉는 햇빛 얼룩(바닥·가지 위를 천천히 움직임). 밤: 비스듬한 달빛 줄기
+function drawLightBack() {
+  if (S.theme !== 'forest' && LIGHT.forestOnly) return;
+  ctx.globalCompositeOperation = 'lighter';
+  if (!night) {
+    for (let i = 0; i < 8; i++) { // 가지(1)와 바닥(0) 위에만 내려앉는 햇빛 얼룩
+      const si = i % 2, L = SURF[si].len, t = clamp((i * 0.137 + 0.06) % 1 * L + Math.sin(G.t * (RM ? 0 : 0.2) + i * 2.1) * 8, 4, L - 4), q = surfPos(si, t);
+      const a = 0.06 + 0.035 * Math.sin(G.t * (RM ? 0 : 0.45) + i * 1.3), w = si ? 6 : 10;
+      ctx.fillStyle = `rgba(255,228,150,${a})`; ctx.beginPath(); ctx.ellipse(Math.round(q.x), Math.round(q.y) - 1, w, 2.2, q.ang || 0, 0, 7); ctx.fill();
+      ctx.fillStyle = `rgba(255,244,200,${a * 1.3})`; ctx.fillRect(Math.round(q.x) - (w >> 1), Math.round(q.y) - 2, w, 1);
+    }
+  } else {
+    const [mx] = LIGHT.moon, sh = RM ? 1 : 0.85 + 0.15 * Math.sin(G.t * 0.3);
+    for (const [w, al] of [[34, 0.035], [18, 0.04]]) {
+      ctx.fillStyle = `rgba(160,184,255,${al * sh})`;
+      ctx.beginPath(); ctx.moveTo(mx - w / 2, 22); ctx.lineTo(mx + w / 2, 22); ctx.lineTo(mx - 60 + w / 2, 205); ctx.lineTo(mx - 60 - w / 2 - 20, 205); ctx.fill();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+// 맨 위 유리 뚜껑 아래로 늘어진 잎 (낮: 초록 잎, 밤: 남색 실루엣). 사마귀가 다니지 않는 위쪽 띠에만
+const LEAF = [[1, 0, 2], [0, 1, 4], [1, 2, 3], [2, 3, 1]]; // 작은 잎 모양 [x, y, 너비] 줄들
+const CANOPY = (() => { const a = []; let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (let x = 6; x < SW - 6; x += 3 + rnd() * 6) { const len = rnd() < 0.35 ? 4 + rnd() * 16 : rnd() * 4; const lv = []; for (let y = 1; y < len + 2; y += 3 + Math.round(rnd() * 2)) lv.push({ y, side: rnd() < 0.5 ? -1 : 1, sh: rnd() < 0.3 }); a.push({ x, len, ph: rnd() * 6.28, lv }); }
+  return a; })();
+function drawCanopy() { // 위 유리 뚜껑 가장자리를 따라 늘어진 담쟁이 (사마귀가 다니지 않는 위쪽 띠)
+  if (S.theme !== 'forest' && LIGHT.forestOnly) return;
+  const c1 = night ? '#18203a' : '#264a26', c2 = night ? '#24304e' : '#3f7a34', c3 = night ? '#34446a' : '#7ab04c';
+  ctx.fillStyle = c1; ctx.fillRect(6, 12, SW - 12, 2);
+  for (const v of CANOPY) {
+    const sw = RM ? 0 : Math.sin(G.t * 0.8 + v.ph) * 1.3, x = Math.round(v.x);
+    if (v.len > 4) { ctx.fillStyle = c1; for (let y = 0; y < v.len; y++) ctx.fillRect(Math.round(x + sw * y / v.len), 13 + y, 1, 1); }
+    for (const l of v.lv) {
+      if (l.y > v.len + 1) continue;
+      const lx = Math.round(x + sw * l.y / Math.max(4, v.len)) + (l.side < 0 ? -4 : 1), ly = 12 + l.y;
+      for (const [dx, dy, w] of LEAF) { ctx.fillStyle = dy === 0 || l.sh ? c3 : dy < 3 ? c2 : c1; ctx.fillRect(l.side < 0 ? lx + 4 - dx - w : lx + dx, ly + dy, w, 1); }
+    }
+  }
+}
+
 function drawAmbientBack() {
   const a = ambient();
   // 바람에 흔들리는 풀 (사마귀 뒤)
@@ -875,7 +1084,8 @@ function drawAmbientBack() {
     grassB.line(g.x, 14, mx, my, g.base); grassB.line(mx, my, tx, ty, g.mid); grassB.px(tx, ty, g.tip);
   }
   grassCv.getContext('2d').putImageData(grassB.img, 0, 0);
-  ctx.drawImage(grassCv, 0, off);
+  if (night) ctx.globalAlpha = 0.6; // 밤엔 풀도 어둠에 섞이게
+  ctx.drawImage(grassCv, 0, off); ctx.globalAlpha = 1;
 }
 function drawWeather() {
   for (const f of ambient().flakes) {
@@ -891,7 +1101,7 @@ function drawGodRays() {
   for (let i = 0; i < rays.length; i++) {
     const [x, w] = rays[i], pul = 0.6 + 0.4 * Math.sin(G.t * 0.4 + i * 1.7);
     for (const [ww, al] of [[w, 0.05], [w * 0.55, 0.06]]) {
-      ctx.fillStyle = `rgba(255,248,214,${al * pul})`;
+      ctx.fillStyle = S.theme === 'forest' ? `rgba(255,236,170,${al * 1.35 * pul})` : `rgba(255,248,214,${al * pul})`;
       ctx.beginPath(); ctx.moveTo(x - ww / 2, 12); ctx.lineTo(x + ww / 2, 12); ctx.lineTo(x + ww / 2 + 70, 205); ctx.lineTo(x - ww / 2 + 50, 205); ctx.fill();
     }
   }
@@ -973,7 +1183,8 @@ function render() {
   const sp = spec(), r = rec();
   ctx.save();
   if (G.shake > 0.05) ctx.translate(Math.round(rand(-G.shake, G.shake)), Math.round(rand(-G.shake, G.shake) * 0.6));
-  ctx.drawImage(bgFor(S.theme, S.decor, S.decorX), 0, 0);
+  ctx.drawImage(gradedBg(bgFor(S.theme, S.decor, S.decorX)), 0, 0);
+  drawLightBack();
   drawAmbientBack();
   // 그림자
   const pos = mPos();
@@ -993,7 +1204,7 @@ function render() {
     ox: pos.x + jit, oy: pos.y, size: mSize(), flip: M.flip, rot: pos.ang, stage: r.stage, t: G.t,
     walk: M.walk, walking: M.walking, strike: M.strike, hold: M.hold, groom: M.groom, drink: M.drink, display: M.display,
     headTurn: M.headTurn, headAng: M.headAng, shiny: r.shiny && r.showShiny, night, metalT: G.t * 2,
-    preyHold: M.held ? (x, y) => drawPrey(dyn, M.held, x, y, G.t, -M.flip, Math.max(0.35, 1 - M.st / (M.eatDur || 1) * 0.7)) : null,
+    preyHold: M.held ? (x, y) => drawHeld(x, y, -M.flip) : null,
   });
   M.head = res.head; M.claw = res.claw; M.body = res.body;
   // 먹이
@@ -1002,7 +1213,7 @@ function render() {
     if (r) { // 받은 픽셀 스프라이트 (밀웜은 꿈틀, 귀뚜라미·메뚜기는 폴짝)
       const wig = p.type === 'mealworm' ? Math.round(Math.sin(p.t * 6)) * 0.5 : 0;
       blitSpr(dyn, sn, p.x - r[2] / 2 + wig, p.y + 2 - r[3], p.flip < 0);
-    } else drawPrey(dyn, p.type, p.x, p.y, p.t, p.flip);
+    } else if (!(p.type === 'fruitfly' && blitFly(dyn, 'move', Math.floor(p.t * 14) % 2, p.x, p.y - 1, p.flip < 0))) drawPrey(dyn, p.type, p.x, p.y, p.t, p.flip);
   }
   dyn.rim(6, 12, SW - 7, 204);
   dyn.outline(6, 12, SW - 7, 204);
@@ -1011,6 +1222,8 @@ function render() {
 
   // 이펙트
   for (const f of G.fx) {
+    if (f.k === 'snap') { const k = f.life / f.max; ctx.fillStyle = `rgba(255,255,240,${k})`; for (const [dx, dy] of [[1, -1], [1.3, 0], [1, 1]]) { const d = f.dir; for (let j = 3; j < 7 + Math.round(4 * k); j++) ctx.fillRect(Math.round(f.x + d * dx * j), Math.round(f.y + dy * j * 0.8), 1, 1); } continue; }
+    if (f.k === 'crumb') { ctx.globalAlpha = clamp(f.life * 2.5, 0, 1); ctx.fillStyle = f.c; ctx.fillRect(Math.round(f.x), Math.round(f.y), 1, 1); ctx.globalAlpha = 1; continue; }
     if (f.k === 'spark') { ctx.globalAlpha = clamp(f.life * 2, 0, 1); ctx.fillStyle = f.c; ctx.fillRect(Math.round(f.x), Math.round(f.y), 1, 1); if (f.life > 0.5) ctx.fillRect(Math.round(f.x) - 1, Math.round(f.y), 3, 1); }
     else if (f.k === 'mist') { ctx.globalAlpha = clamp(f.life, 0, 0.7); ctx.fillStyle = f.c; ctx.fillRect(Math.round(f.x), Math.round(f.y), 1, 1); }
     else if (f.k === 'frass') { ctx.fillStyle = '#4a3424'; ctx.fillRect(Math.round(f.x), Math.round(f.y), 2, 2); }
@@ -1028,20 +1241,11 @@ function render() {
   // 유리 물방울
   for (const g of G.glassDrops) { ctx.globalAlpha = clamp(g.life / 3, 0, 0.8); ctx.drawImage(SPR.drop, Math.round(g.x) - 2, Math.round(g.y) - 3); }
   ctx.globalAlpha = 1;
-  // 하트
-  for (const h of G.hearts) { if (h.age < 0) continue; const b = Math.sin(h.age * 6) > 0.6 ? 1 : 0; ctx.drawImage(SPR.heart, Math.round(h.x) - 5, Math.round(h.y) - 5 - b); }
-  // 글자
-  ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (const f of G.fx) if (f.k === 'text') { ctx.globalAlpha = clamp(f.life * 1.5, 0, 1); ctx.fillStyle = '#2b2118'; ctx.fillText(f.text, Math.round(f.x) + 1, Math.round(f.y) + 1); ctx.fillStyle = f.color; ctx.fillText(f.text, Math.round(f.x), Math.round(f.y)); }
-  ctx.globalAlpha = 1;
-  if (M.say) drawBubble(M.say.text, M.head.x, M.head.y - mSize() * 0.12 - 10);
-  if (M.state === 'molt') { ctx.fillStyle = `rgba(255,255,240,${clamp((M.st - 2.6) * 1.6, 0, 0.9)})`; ctx.fillRect(0, 0, SW, SH); }
 
   drawGodRays();
+  drawCanopy();
   drawWeather();
   if (themeInfo(S.theme).dark && !night) drawFireflies();
-  if (G.mode === 'arrange') drawArrange();
-  if (G.flash > 0) { ctx.fillStyle = `rgba(255,255,240,${G.flash * 1.6})`; ctx.fillRect(0, 0, SW, SH); }
   // 전경: 유리 반사 + 더러움
   ctx.fillStyle = 'rgba(255,255,255,0.07)';
   ctx.beginPath(); ctx.moveTo(40, 12); ctx.lineTo(70, 12); ctx.lineTo(20, 205); ctx.lineTo(6, 205); ctx.lineTo(6, 140); ctx.fill();
@@ -1050,7 +1254,7 @@ function render() {
   if (dirt > 0) { ctx.fillStyle = `rgba(110,90,50,${dirt * 0.22})`; ctx.fillRect(6, 12, SW - 12, 193); for (let i = 0; i < 8; i++) { ctx.fillStyle = `rgba(90,70,40,${dirt * 0.25})`; ctx.beginPath(); ctx.ellipse(40 + i * 45, 40 + (i * 37) % 140, 14, 8, 0.5, 0, Math.PI * 2); ctx.fill(); } }
   // 밤
   if (night) {
-    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = '#4a5aa0'; ctx.fillRect(0, 0, SW, SH);
+    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = '#a8b2dc'; ctx.fillRect(0, 0, SW, SH); // 배경은 이미 깊게 보정됨 → 사마귀는 살짝만 어둡게
     ctx.globalCompositeOperation = 'lighter';
     if (S.decor.mushroom) { const mr = decorRect('mushroom', S.decorX), mx = mr.cx, my = mr.y + mr.h * 0.4; const a = 0.2 + Math.sin(G.t * 2) * 0.06; const gr = ctx.createRadialGradient(mx, my, 1, mx, my, 26); gr.addColorStop(0, `rgba(255,190,110,${a})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(mx - 28, my - 28, 56, 56); }
     ctx.globalCompositeOperation = 'source-over';
@@ -1061,7 +1265,18 @@ function render() {
     for (let i = 0; i < 16; i++) { const x = 18 + i * 22, y = 15 + Math.sin(i * 1.3) * 2 + 2; const on = Math.sin(G.t * 2.5 + i * 1.1) > -0.3; ctx.fillStyle = '#3a3430'; ctx.fillRect(x - 11, y - 1, 22, 1); ctx.fillStyle = on ? ['#ffe070', '#ff9ad0', '#9ae0ff'][i % 3] : '#7a7060'; ctx.fillRect(x - 1, y, 3, 3); if (on && night) { ctx.fillStyle = 'rgba(255,230,140,0.15)'; ctx.fillRect(x - 3, y - 2, 7, 7); } }
     ctx.globalCompositeOperation = 'source-over';
   }
+  if (M.state === 'molt') { ctx.fillStyle = `rgba(255,255,240,${clamp((M.st - 2.6) * 1.6, 0, 0.9)})`; ctx.fillRect(0, 0, SW, SH); }
+  if (G.mode === 'arrange') drawArrange();
+  // 글자·하트·말풍선·핀셋은 밤 처리 뒤 (어둡게 가려지지 않게)
+  // 하트
+  for (const h of G.hearts) { if (h.age < 0) continue; const b = Math.sin(h.age * 6) > 0.6 ? 1 : 0; ctx.drawImage(SPR.heart, Math.round(h.x) - 5, Math.round(h.y) - 5 - b); }
+  // 글자
+  ctx.font = FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const f of G.fx) if (f.k === 'text') { ctx.globalAlpha = clamp(f.life * 1.5, 0, 1); ctx.fillStyle = '#2b2118'; ctx.fillText(f.text, Math.round(f.x) + 1, Math.round(f.y) + 1); ctx.fillStyle = f.color; ctx.fillText(f.text, Math.round(f.x), Math.round(f.y)); }
+  ctx.globalAlpha = 1;
+  if (M.say) drawBubble(M.say.text, M.head.x, M.head.y - mSize() * 0.12 - 10);
   drawTweezers(); // 핀셋·준비 신호는 밤 어둡기 위(UI 층)에 그려서 잘 보이게
+  if (G.flash > 0) { ctx.fillStyle = `rgba(255,255,240,${G.flash * 1.6})`; ctx.fillRect(0, 0, SW, SH); }
   // 분무기 커서
   if (G.mode === 'spray' && G.sprayPos && G.spraying) { ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.strokeRect(Math.round(G.sprayPos.x) - 6.5, Math.round(G.sprayPos.y) - 6.5, 13, 13); }
   ctx.restore();
@@ -1152,7 +1367,7 @@ function foodHint() {
 $('#foodTray').addEventListener('click', e => {
   if (e.target.closest('[data-back-tray]')) { AU.sfx('click'); const m = G.mode; setMode(m); if (m === 'arrange') { save(); toast('장식 자리를 저장했어요!', '', 1600); } return; }
   if (e.target.closest('[data-arrange-reset]')) { S.decorX = {}; AU.sfx('click'); save(); return; } const fm = e.target.closest('[data-feedmode]');
-  if (fm) { if (S.feedMode !== fm.dataset.feedmode) { twCancel(); S.feedMode = fm.dataset.feedmode; save(); } AU.sfx('click'); renderTray(); return; }
+  if (fm) { if (S.feedMode !== fm.dataset.feedmode) { twCancel(); S.feedMode = fm.dataset.feedmode; if (S.feedMode === 'tweez' && !S.twHint) { S.twHint = 1; toast('핀셋으로 먹이를 사마귀 <b>앞까지</b> 옮기고, 반짝! 하면 손을 떼요', 'tip', 4200); } save(); } AU.sfx('click'); renderTray(); return; }
   if (e.target.closest('[data-twgo]')) { twRelease(); return; }
   if (e.target.closest('[data-twno]')) { twCancel('먹이를 내려놓았어요. 동전은 그대로예요'); return; }
   const b = e.target.closest('[data-prey]'); if (!b || b.disabled) return; G.foodSel = b.dataset.prey; AU.sfx('click');
@@ -1182,14 +1397,14 @@ function doClean() {
 }
 $('#coinPill').addEventListener('click', () => toast('사마귀가 기분 좋을 때 나오는 하트를 누르면 동전이 생겨요', '', 2400));
 $('#ticketPill').addEventListener('click', () => openModal('gacha'));
-$('#soundBtn').addEventListener('click', () => { AU.init(); S.sound = !S.sound; hud(); save(); });
+$('#soundBtn').addEventListener('click', () => { AU.init(); S.sound = !S.sound; AU.apply(); hud(); save(); });
 $('#helpBtn').addEventListener('click', () => openModal('help'));
 $('#meCard').addEventListener('click', () => openModal('detail', S.active));
 
 // ---------- 모달 ----------
 const modal = $('#modal'), body = $('#modalBody');
 let modalKind = null;
-function closeModal() { modal.hidden = true; modalKind = null; G.paused = false; }
+function closeModal() { modal.hidden = true; modalKind = null; G.paused = false; if (MUS.forced) { MUS.forced = null; MUS.tick(); } } // 듣기용 강제 음악은 창을 닫으면 원래대로
 $('#closeBtn').addEventListener('click', () => { AU.sfx('click'); if (modalKind === 'opening') return; closeModal(); });
 modal.addEventListener('click', e => { if (e.target === modal && modalKind !== 'opening') closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !modal.hidden && modalKind !== 'opening') closeModal(); });
@@ -1241,6 +1456,11 @@ function viewShop() {
   }
   body.innerHTML = html + '</div>';
 }
+body.addEventListener('input', e => { // 음량 슬라이더: 바로 반영(부드럽게), 저장은 잠깐 뒤 한 번
+  const id = e.target.id; if (id !== 'volMusic' && id !== 'volSfx') return;
+  AU.init(); S[id] = clamp(+e.target.value / 100, 0, 1); AU.apply();
+  clearTimeout(G.volSaveT); G.volSaveT = setTimeout(save, 300);
+});
 body.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
@@ -1262,8 +1482,11 @@ body.addEventListener('click', e => {
   else if (d.shinytog) { const r = S.owned[d.shinytog]; r.showShiny = !r.showShiny; hud(); save(); viewDetail(d.shinytog); }
   else if (d.rename) { const v = $('#renameIn').value.trim().slice(0, 10); if (v) { S.owned[d.rename].name = v; hud(); save(); toast('이름을 바꿨어요!', '', 1400); } }
   else if (d.claim) { claimMission(+d.claim); }
-  else if (d.sound) { S.sound = !S.sound; hud(); save(); viewHelp(); }
-  else if (d.music) { S.music = !S.music; save(); viewHelp(); }
+  else if (d.hear) { AU.init(); if (!S.sound) { toast('소리가 꺼져 있어요. 위의 [소리]를 켜 주세요', '', 1600); return; } if (d.hear === 'strike') { AU.sfx('strike'); setTimeout(() => AU.sfx('thud'), 70); } else AU.sfx(d.hear); }
+  else if (d.mus) { AU.init(); MUS.forced = d.mus === 'auto' ? null : d.mus; if (!S.music) { S.music = true; save(); } AU.apply(); viewHelp(); }
+  else if (d.daymode) { S.dayMode = d.daymode; night = sceneNight(); AU.sfx('click'); MUS.tick(); save(); viewHelp(); }
+  else if (d.sound) { AU.init(); S.sound = !S.sound; AU.apply(); hud(); save(); viewHelp(); }
+  else if (d.music) { AU.init(); S.music = !S.music; AU.apply(); save(); viewHelp(); }
   else if (d.reset === '1') { b.dataset.reset = '2'; b.textContent = '정말요? 한 번 더 누르면 지워져요'; }
   else if (d.reset === '2') { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* */ } location.reload(); }
   else if (d.done) { closeModal(); }
@@ -1508,6 +1731,15 @@ function viewHelp() {
     <div class="row"><button class="btn small" style="--c:#f8d8a0" data-sound="1">소리: ${S.sound ? '켜짐' : '꺼짐'}</button>
       <button class="btn small" style="--c:#f8d8a0" data-music="1">음악: ${S.music ? '켜짐' : '꺼짐'}</button>
       <button class="btn small" style="--c:#ff9a8a" data-reset="1">처음부터 다시 하기</button></div>
+    <h3 class="snd-h">소리 듣기</h3>
+    <div class="snd">
+      <label>음악 <input type="range" id="volMusic" min="0" max="100" value="${Math.round(AU.vol('music') * 100)}" aria-label="음악 크기"></label>
+      <label>효과 <input type="range" id="volSfx" min="0" max="100" value="${Math.round(AU.vol('sfx') * 100)}" aria-label="효과음 크기"></label>
+    </div>
+    <div class="row snd-row">${[['ready', '준비 띵-딩'], ['strike', '낚아채기 휙'], ['munch', '냠냠'], ['miss', '놓침']].map(([k, t]) => `<button class="btn small" style="--c:#cfe8ff" data-hear="${k}">${t}</button>`).join('')}</div>
+    <div class="row snd-row">${[['day', '음악: 낮'], ['night', '음악: 밤'], ['', '음악: 장면 따라']].map(([k, t]) => `<button class="btn small ${(MUS.forced || '') === k ? 'on' : ''}" style="--c:${(MUS.forced || '') === k ? '#9ae07a' : '#fff2b8'}" data-mus="${k || 'auto'}">${t}</button>`).join('')}</div>
+    <div class="row snd-row">${[['auto', '장면: 시간대 따라'], ['day', '낮'], ['night', '밤']].map(([k, t]) => `<button class="btn small" style="--c:${S.dayMode === k ? '#9ae07a' : '#f3e3d0'}" data-daymode="${k}">${t}</button>`).join('')}</div>
+    <p class="sub">음악은 처음 화면을 누른 뒤부터 나와요. 낚아채기·냠냠·놓침: ${[...new Set(['strike', 'munch', 'miss'].map(n => ({ ogg: '받은 소리(OGG)', wav: '받은 소리(WAV)', synth: '게임 안 합성' })[AU.src[n] || 'synth']))].join(' / ')}. 나머지 소리와 음악은 게임 안에서 직접 만들어요.</p>
     <p class="sub" style="margin-top:12px">글꼴: 갈무리(Galmuri) · SIL Open Font License. 그림과 소리는 모두 게임 안에서 직접 만들어요.</p>`;
 }
 
@@ -1593,7 +1825,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 function startGame(isNew) {
-  night = isNight();
+  night = sceneNight();
   if (!S.active || !S.owned[S.active]) { const k = Object.keys(S.owned)[0]; S.active = k; }
   fillMissions();
   resetMantis();
@@ -1612,7 +1844,7 @@ function startGame(isNew) {
   if (!started) { started = true; requestAnimationFrame(frame); }
 }
 
-window.__dbg = { G, get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand() };
+window.__dbg = { G, get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand(), AU, MUS, FLY };
 // 부팅
 $('#logoImg').src = portrait(SPECIES_BY_ID.neolj, { w: 48, h: 36 });
 applyIcons();
@@ -1624,5 +1856,5 @@ const boot = () => {
 };
 // 글꼴과 픽셀 아틀라스를 기다렸다가 시작 (너무 오래 걸리면 그냥 시작)
 Promise.race([Promise.all([document.fonts && document.fonts.load ? document.fonts.load(FONT) : 0, ART.load]), new Promise(r => setTimeout(r, 2500))]).then(boot, boot);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { if (G.tw) twCancel(); if (S && S.active) save(); } });
+document.addEventListener('visibilitychange', () => { AU.vis(); if (document.visibilityState === 'hidden') { if (G.tw) twCancel(); if (S && S.active) save(); } });
 }

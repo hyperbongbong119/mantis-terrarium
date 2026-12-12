@@ -1,0 +1,35 @@
+// v3.2(9506905) 실제 저장 → v3.3에서 불러오기·소리 설정 바꾸기·다시 저장 → 새로고침 → v3.2로 되돌려 열기
+// 사용: 이 브랜치 8765, v3.2를 8766 포트에 (git worktree add ../mantis-v32 9506905 && (cd ../mantis-v32/game && python3 -m http.server 8766 &))
+const {chromium}=require('playwright');
+const R=[];const ok=(n,c,i='')=>{R.push(c);console.log(c?'PASS':'FAIL',n,i);};
+const KEY='mantis-terrarium-v1';
+(async()=>{const b=await chromium.launch();
+let p=await b.newPage();p.on('pageerror',e=>console.log('ERR32',e.message));
+await p.goto('http://localhost:8766/index.html');await p.evaluate(()=>localStorage.clear());await p.reload();await p.waitForTimeout(800);
+await p.click('#startBtn');await p.click('[data-pickid=neolj]');await p.click('#goBtn');await p.waitForTimeout(500);
+await p.evaluate(()=>{const d=__dbg;d.S.coins=123;d.S.decor.stump=true;d.S.decorOwned.stump=true;d.S.decorX={stump:170};d.S.feedMode='tweez';d.S.twHint=1;d.S.twHint2=1;d.S.music=false;});
+await p.click('#camBtn');await p.waitForTimeout(200);
+await p.evaluate(k=>{__dbg.S.lastSeen=Date.now();localStorage.setItem(k,JSON.stringify(__dbg.S));},KEY);
+const raw=await p.evaluate(k=>localStorage.getItem(k),KEY);const o32=JSON.parse(raw);
+console.log('v3.2 save',raw.length,'bytes, photos',o32.photos.length,'feedMode',o32.feedMode,'has volMusic',('volMusic' in o32));
+await p.close();
+const ctx=await b.newContext();await ctx.addInitScript(([k,s])=>{if(!sessionStorage.getItem('seeded')){localStorage.setItem(k,s);sessionStorage.setItem('seeded','1');}},[KEY,raw]);
+p=await ctx.newPage();const errs=[];p.on('pageerror',e=>{errs.push(e.message);console.log('ERR33',e.stack||e.message)});
+await p.goto('http://localhost:8765/index.html');await p.waitForTimeout(1000);await p.click('#contBtn');await p.waitForTimeout(700);
+const sig=o=>JSON.stringify([o.active,Object.keys(o.owned),o.photos.length,o.decorX,o.decorOwned,o.themes,o.feedMode,o.twHint,o.music,o.skins,o.tickets]);
+const s1=await p.evaluate(()=>JSON.parse(JSON.stringify(__dbg.S)));
+ok('v3.2 save loads on v3.3 with everything kept',sig(s1)===sig(o32),sig(s1));
+ok('coins kept (±offline)',Math.abs(s1.coins-123)<=5,`${s1.coins}`);
+ok('new sound fields get defaults',s1.volMusic===0.6&&s1.volSfx===0.8&&s1.dayMode==='auto');
+ok('music stays off as saved (no surprise music)',await p.evaluate(()=>{__dbg.AU.init();return new Promise(r=>setTimeout(()=>r(__dbg.MUS.mode===null&&__dbg.AU.musBus.gain.value<0.01),600));}));
+await p.evaluate(()=>{__dbg.S.volSfx=0.5;__dbg.S.dayMode='night';__dbg.S.lastSeen=Date.now();});
+await p.evaluate(k=>localStorage.setItem(k,JSON.stringify(__dbg.S)),KEY);
+await p.reload();await p.waitForTimeout(900);await p.click('#contBtn');await p.waitForTimeout(500);
+const s2=await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),KEY);
+ok('re-saved: old data intact + new settings kept',sig(s2)===sig(o32)&&s2.volSfx===0.5&&s2.dayMode==='night'&&s2.v===1);
+ok('dayMode night applied after reload',await p.evaluate(()=>__dbg.S.dayMode==='night'));
+const q=await b.newPage();const e3=[];q.on('pageerror',e=>e3.push(e.message));
+await q.goto('http://localhost:8766/index.html');await q.evaluate(([k,s])=>localStorage.setItem(k,s),[KEY,JSON.stringify(s2)]);await q.reload();await q.waitForTimeout(900);await q.click('#contBtn');await q.waitForTimeout(500);
+ok('v3.3 save opens on v3.2 (rollback)',e3.length===0&&await q.evaluate(()=>__dbg.S.photos.length===1&&__dbg.S.feedMode==='tweez'),e3.join(';'));
+ok('no page errors (v3.3)',errs.length===0,errs.join(';'));
+console.log('SUMMARY',R.filter(x=>x).length,'/',R.length);await b.close();})();

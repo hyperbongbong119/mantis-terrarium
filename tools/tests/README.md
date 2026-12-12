@@ -11,3 +11,11 @@ git worktree add ../mantis-main 96e43ea && (cd ../mantis-main/game && python3 -m
 node tools/tests/save31.js   # v3.1에서 저장 → v3.2에서 불러오기·핀셋 먹이·다시 저장 → v3.1로 되돌려 열기
 ```
 스크린샷은 `OUT` 폴더(기본: 임시 폴더)에 저장돼요. 테스트는 브라우저 localStorage를 지우므로 실제 플레이 브라우저가 아닌 Playwright 브라우저에서만 돌려요.
+
+## v3.3
+```bash
+node tools/tests/snd.js      # 첫 제스처 전 무음, OGG 적용, 중복 루프 없음, 음소거/음악/효과 따로, 슬라이더, 탭 숨김, 낮↔밤 전환·루프 이음새 음량, 사냥 소리 순서, 에셋 차단 시 합성
+node tools/tests/v33.js      # 낮/밤 캡처, 초파리 프레임, 움직임 줄이기에서 새 효과 꺼짐, 핀셋 첫 안내
+git worktree add ../mantis-v32 9506905 && (cd ../mantis-v32/game && python3 -m http.server 8766 &)
+node tools/tests/save32.js   # v3.2 저장 → v3.3 → 다시 저장 → v3.2로 되돌려 열기
+```

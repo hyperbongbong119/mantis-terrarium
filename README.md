@@ -31,6 +31,11 @@ python3 -m http.server 8000
 ## 테스트 (v3.2에서 실제로 돌린 것)
 Playwright 스크립트(`tools/tests/`)로 데스크톱 마우스·키보드, 아이폰 터치 에뮬레이션, 움직임 줄이기, v3.1 저장 불러오기→다시 저장을 확인했어요. 결과는 브랜치 커밋 메시지와 `docs/기획서.md` 6-4 참고.
 
+## v3.3 소리·빛
+- 숲 낮/밤 조명, 낮·밤 배경 음악(첫 터치 뒤부터), 사냥 소리 리듬. `?` → **소리 듣기**에서 음악/효과 크기, 소리·음악 미리 듣기, 장면 낮/밤 고르기.
+- 음악·효과음을 WAV로 뽑아 듣기: `node tools/export_audio.js <폴더>` (서버 8765 실행 중일 때)
+- 테스트: `tools/tests/snd.js`(소리), `tools/tests/save32.js`(v3.2 저장 호환), 나머지는 `tools/tests/README.md`
+
 ## 받은 에셋 다시 만들기
 ```bash
 pip install pillow numpy scipy
