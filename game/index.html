@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko">
-<head>
+<head><!-- /frame-runtime -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>사마귀 테라리움</title>
@@ -67,6 +67,12 @@ img.px,canvas{image-rendering:pixelated;image-rendering:crisp-edges}
 /* 테라리움 */
 .stage{position:relative;align-self:center;border-radius:10px;padding:8px;background:linear-gradient(#6e4c30,#4a3020);border:3px solid var(--ink);box-shadow:0 6px 0 #0b1610,inset 0 3px 0 #9a7048}
 #scene{display:block;width:768px;height:432px;border-radius:3px;touch-action:none;cursor:pointer}
+.view{overflow:hidden;border-radius:3px;position:relative}
+#scene{transform-origin:0 0}
+.zoombtn{display:none;position:absolute;right:4px;top:2px;z-index:3;font:inherit;font-size:12px;min-height:44px;min-width:44px;padding:0 12px;border:0;background:none;color:#fffae8;text-shadow:none;opacity:1}
+.zoombtn::before{content:'';position:absolute;inset:8px 2px;background:rgba(20,30,24,.8);border:2px solid rgba(255,250,232,.85);border-radius:8px;z-index:-1}
+.zoombtn:active::before,.zoombtn:focus-visible::before{background:rgba(20,30,24,.95)}
+@media(max-width:720px){.zoombtn{display:block}}
 #scene.food{cursor:copy}#scene.spray{cursor:crosshair}
 .stage::after{content:'';position:absolute;left:30%;right:30%;bottom:-14px;height:8px;background:#0b1610;border-radius:50%;opacity:.4;z-index:-1}
 #toast{position:absolute;left:50%;top:18px;transform:translateX(-50%);display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;width:min(92%,560px)}
@@ -78,6 +84,7 @@ img.px,canvas{image-rendering:pixelated;image-rendering:crisp-edges}
 @keyframes tout{to{transform:translateY(-10px);opacity:0}}
 .modehint{position:absolute;left:16px;bottom:16px;background:rgba(20,30,24,.82);color:var(--paper);border:2px solid var(--paper);border-radius:6px;padding:6px 10px;font-size:14px;pointer-events:none}
 .modehint:empty{display:none}
+.modehint{transition:opacity .6s}.modehint.faded{opacity:.0}
 
 /* 먹이 트레이 */
 .tray{display:flex;gap:6px;overflow-x:auto;padding:4px;min-height:78px;background:var(--paper);border:3px solid var(--ink);border-radius:8px;box-shadow:0 4px 0 #0b1610;scroll-snap-type:x mandatory}
@@ -246,7 +253,8 @@ input[type=text]{font:inherit;font-size:18px;padding:8px 10px;border:3px solid v
   </section>
 
   <main class="stage" id="stage">
-    <canvas id="scene" width="384" height="216" aria-label="테라리움"></canvas>
+    <div class="view" id="view"><canvas id="scene" width="384" height="216" aria-label="테라리움"></canvas></div>
+    <button class="zoombtn" id="zoomBtn" type="button" aria-pressed="true">전체 보기</button>
     <div id="toast" aria-live="polite"></div>
     <div class="modehint" id="modeHint"></div>
   </main>

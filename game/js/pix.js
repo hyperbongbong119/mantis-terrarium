@@ -333,10 +333,11 @@ function drawMantis(B, sp, o) {
 
   // ----- 자세 -----
   const strike = o.strike || 0, hold = o.hold || 0, groom = o.groom || 0, drink = o.drink || 0, disp = adult ? (o.display || 0) : 0;
-  let thA = P.thAng;
+  const alert = o.alertPose || 0, rest = o.restPose || 0;
+  let thA = lerp(lerp(P.thAng, 68, alert), 19, rest);
   thA = lerp(thA, 24, strike); thA = lerp(thA, 62, hold); thA = lerp(thA, 18, drink); thA = lerp(thA, 64, disp);
   thA = thA * D2R;
-  const bodyH = P.bodyH * legK;
+  const bodyH = P.bodyH * legK * (1 + alert * 0.07 - rest * 0.17);
   const M = [sway * 0.3, -bodyH + (o.walking ? Math.sin(o.walk * 2) * 0.4 : 0)];
   const thD = [Math.cos(-thA), Math.sin(-thA)];
   const thPerpDn = [-thD[1], thD[0]]; // 아래쪽 수직
@@ -408,9 +409,10 @@ function drawMantis(B, sp, o) {
     let a = rest; a = lerp(a, sk, strike); a = lerp(a, hd, hold); a = lerp(a, gr, groom); a = lerp(a, dk, drink); a = lerp(a, dp, disp); return a * D2R;
   };
   const groomWig = groom ? Math.sin(t * 9) * 8 : 0;
-  const cxA = poseAng(66, 8, 38, 40 + groomWig, 60, -40);
-  const fmA = poseAng(-52, -14, -96, -112, -70, -78);
-  const tbA = poseAng(108, 22, 158, 150, 115, -140);
+  const basePose = (base, up, folded) => lerp(lerp(base, up, alert), folded, rest);
+  const cxA = poseAng(basePose(66, 40, 73), 8, 38, 29 + groomWig, 60, -40);
+  const fmA = poseAng(basePose(-52, -35, -106), -14, -96, -116, -70, -78);
+  const tbA = poseAng(basePose(108, 100, 153), 22, 158, 150, 115, -140);
   const coxaBase = add(add(M, thD, thLen * 0.8), thPerpDn, P.thW * 0.35);
   const foreLeg = (base, dA, cBase, cSh, cLi, near) => {
     const K1 = add(base, dirv(cxA + dA), P.cox);

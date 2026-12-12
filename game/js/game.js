@@ -43,7 +43,8 @@ function newRec(id, shiny) {
 const AU = {
   // 소리 길: 효과(sfxBus)·음악(musBus) → master(전체 음소거) → 스피커. 모든 음량 변화는 부드럽게(setTargetAtTime)
   ctx: null, master: null, sfxBus: null, musBus: null, buf: {}, src: {},
-  FILES: ['strike', 'munch', 'miss'], // 교체 접점: assets/sfx/<이름>.ogg (+ .wav 예비). 못 읽으면 합성 소리
+  FILES: ['strike', 'munch', 'miss', 'notice', 'perfect', 'wake'], // 교체 접점: assets/sfx/<이름>.ogg (+ .wav 예비). 못 읽으면 합성 소리
+  OGG: ['strike', 'munch', 'miss'], // .ogg가 실제로 있는 소리만 OGG를 먼저 시도
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended' && document.visibilityState === 'visible') this.ctx.resume().catch(() => {}); return; }
     try {
@@ -69,7 +70,7 @@ const AU = {
     const get = (n, ext) => fetch(`assets/sfx/${n}.${ext}`).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(dec);
     for (const n of this.FILES) {
       this.src[n] = 'synth';
-      (ogg ? get(n, 'ogg').then(b => [b, 'ogg']).catch(() => get(n, 'wav').then(b => [b, 'wav'])) : get(n, 'wav').then(b => [b, 'wav']))
+      (ogg && this.OGG.includes(n) ? get(n, 'ogg').then(b => [b, 'ogg']).catch(() => get(n, 'wav').then(b => [b, 'wav'])) : get(n, 'wav').then(b => [b, 'wav']))
         .then(([b, k]) => { this.buf[n] = b; this.src[n] = k; }).catch(() => { this.src[n] = 'synth'; });
     }
   },
@@ -116,7 +117,12 @@ const AU = {
       case 'wow': this.tone(300, 0.3, 'sawtooth', 0.04, 0, 500); this.tone(90, 0.2, 'sine', 0.12, 0, -30); break;
       case 'shutter': this.noise(0.04, 0.12, 3000); this.noise(0.06, 0.08, 1500, 0.07); this.tone(1800, 0.03, 'square', 0.03, 0.07); break;
       case 'ready': this.tone(988, 0.08, 'sine', 0.14); this.tone(1319, 0.18, 'sine', 0.12, 0.09); this.tone(2637, 0.05, 'sine', 0.02, 0.09); break; // 띵-딩 (맑은 두 음, 올라감)
+      case 'notice': if (!this.play('notice', 0.6)) this.tone(1175, 0.045, 'triangle', 0.07); break; // 알아챘다 '틱' (받은 WAV → 없으면 합성)
       case 'tick': this.tone(1568 + Math.random() * 200, 0.03, 'square', 0.022); break;
+      case 'perfect': if (!this.play('perfect', 0.7)) [1319, 1568, 1976].forEach((f, i) => this.tone(f, 0.12, 'triangle', 0.06, i * 0.055)); break; // 완벽한 매복 (받은 WAV → 없으면 합성)
+      case 'wake': if (!this.play('wake', 0.6)) this.tone(420, 0.24, 'sine', 0.07, 0, 480); break; // 하암~ 깨어남
+      case 'swat': if (!this.play('strike', 0.32)) this.noise(0.06, 0.08, 2600); break; // 손가락에 장난 낚아채기 (작게)
+      case 'glass': this.tone(1760, 0.035, 'sine', 0.035); this.tone(2640, 0.02, 'sine', 0.015, 0.01); break; // 유리 톡
       case 'thud': this.tone(110, 0.12, 'sine', 0.16, 0, -50); this.noise(0.05, 0.07, 700); break;
     }
   },
@@ -155,7 +161,10 @@ const MUS = {
     const c = AU.ctx; if (!c || !this.timer) return;
     this.ticks++;
     const t = c.currentTime, on = this.wanted();
-    AU.musBus.gain.setTargetAtTime(on ? AU.vol('music') * MUS.GAIN : 0, t, on ? 0.6 : 0.12);
+    // 사냥에 집중하는 순간엔 음악이 한발 물러나요 (준비·낚아채기 40%, 먹기 70%)
+    const duck = M && ['notice', 'aim', 'strike', 'swat'].includes(M.state) ? 0.4 : M && M.state === 'eat' ? 0.7 : 1;
+    this.duck = duck;
+    AU.musBus.gain.setTargetAtTime(on ? AU.vol('music') * MUS.GAIN * duck : 0, t, on ? (duck < 1 ? 0.15 : 0.6) : 0.12);
     if (!on) { this.next = 0; return; }
     const m = this.want();
     if (m !== this.mode) { // 낮↔밤: 2초 크로스페이드, 새 곡은 첫 마디부터
@@ -259,11 +268,32 @@ function isNight() { const h = new Date().getHours(); return h >= 20 || h < 6; }
 function sceneNight() { return S && S.dayMode === 'day' ? false : S && S.dayMode === 'night' ? true : isNight(); } // 설정: 시간대 따라/낮/밤
 
 // ---------- 런타임 ----------
-const G = { t: 0, prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60, shake: 0, hitstop: 0, flash: 0, amb: null };
+const G = { t: 0, prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60, shake: 0, hitstop: 0, flash: 0, amb: null, ptr: null, ptrT: -9 };
 let M = null; // 사마귀 런타임
 function resetMantis() {
-  M = { surf: 1, t: 110, flip: 1, state: 'idle', st: 0, walk: 0, walking: false, strike: 0, hold: 0, groom: 0, drink: 0, display: 0, headTurn: 0, headAng: 0,
-    held: null, eatDur: 0, wanderT: 2, goal: null, taps: [], restT: 0, say: null, head: { x: 0, y: 0 }, claw: { x: 0, y: 0 }, body: { x: 0, y: 0 }, plan: null, planT: 0, misses: 0, petCd: 0, fullSaid: 0 };
+  M = { surf: 1, t: 110, flip: 1, state: 'idle', st: 0, walk: 0, walking: false, strike: 0, hold: 0, groom: 0, drink: 0, display: 0, headTurn: 0, headAng: 0, alertPose: 0, restPose: 0, quietTurn: 0,
+    held: null, eatDur: 0, wanderT: 2.8, goal: null, taps: [], restT: 0, say: null, head: { x: 0, y: 0 }, claw: { x: 0, y: 0 }, body: { x: 0, y: 0 }, plan: null, planT: 0, misses: 0, petCd: 0, fullSaid: 0,
+    sleepy: false, sleepT: 0, ambush: false, perfect: false, fromRest: false, wiggle: 0, swatCd: 4, behindT: 0 };
+}
+// 손가락·커서: 최근에 움직였고 사마귀 가까이 있을 때만 시선이 따라가요 (사마귀는 움직이는 것에 반응해요)
+function gazePtr() {
+  if (!G.ptr || G.t - G.ptrT > 2.2 || !modal.hidden || (G.mode && G.mode !== 'food')) return null;
+  return Math.hypot(G.ptr.x - M.head.x, G.ptr.y - M.head.y) < 120 ? G.ptr : null;
+}
+function wakeUp(quiet) {
+  if (!M.sleepy) return;
+  M.sleepy = false; M.st = 0;
+  if (quiet) return;
+  M.wokeT = G.t;
+  AU.sfx('wake'); say('하암~', 1.4);
+  fxText(M.head.x + M.flip * 3, M.head.y - mSize() * 0.2 - 6, '!', '#fff2c0');
+  setState('groom'); // 깨어나서 얼굴부터 닦아요
+}
+function awayLine(away, r) {
+  const h = away / 3600, dur = away < 3600 ? `${Math.max(2, Math.round(away / 60))}분` : h >= 8 ? '한참' : `${Math.floor(h)}시간`;
+  const nightish = night || h >= 6;
+  const act = nightish ? '밤사이 단골 자리에서 꾸벅꾸벅 졸았어요' : pick(['단골 자리에서 꾸벅꾸벅 졸았어요', '단골 자리에 앉아 바깥을 구경하다 잠들었어요', '앞다리를 접고 느긋하게 쉬었어요']);
+  return `${esc(r.name)} 일지 · ${dur} 동안 ${act}.${r.full < 35 ? ' 배가 조금 고파 보여요.' : ''}`;
 }
 function mSize() { return Math.max(22, adultPx(spec()) * STAGES[rec().stage].scale); }
 function mPos() { return surfPos(M.surf, M.t); }
@@ -356,12 +386,13 @@ function dropPrey(pid, x, y) {
   if (G.prey.length >= 8) { toast('먹이가 너무 많아요! 먼저 다 먹을 때까지 기다려요', '', 1800); return; }
   if (!spend(p.price)) return;
   AU.sfx('pop');
+  const first = pid === 'fruitfly' && S.tut < 2;
   for (let i = 0; i < p.count; i++) {
     G.prey.push({ type: pid, x: x + rand(-5, 5), y: Math.min(y, FLOOR - 2) + rand(-3, 3), vx: rand(-20, 20), vy: 0, move: p.move, t: rand(0, 5), age: 0, flip: 1,
-      onFloor: false, jumpT: rand(1, 3), lure: 0, wx: rand(-1, 1), wy: rand(-1, 1) });
+      onFloor: false, jumpT: rand(1, 3), lure: 0, first, wx: rand(-1, 1), wy: rand(-1, 1) });
   }
   mission('feed', 1);
-  if (S.tut === 0) { S.tut = 1; setTimeout(() => toast('사마귀가 먹이를 노려보고 있어요... 잡을 때까지 지켜봐요!', 'tip', 3200), 600); }
+  if (S.tut === 0) { S.tut = 1; save(); }
 }
 function updatePrey(dt) {
   for (const p of G.prey) {
@@ -506,6 +537,13 @@ function twUp(p) {
 // 받은 초파리 프레임 (RGBA 3×3, 이동 2장 / 먹히는 중 3장). 교체 접점: assets/prey/fruitfly_move.png, fruitfly_eaten.png
 // 못 읽으면(file://, 404, 크기 이상) 예전 코드 그림(drawPrey) 그대로
 const FLY = { move: null, eaten: null };
+// 단골 자리 표시 (받은 픽셀 그림, 칸 24×14 · 2프레임). 없으면 그리지 않아요
+const PERCH = { img: null, fw: 24, fh: 14, n: 0 };
+// 완벽한 매복 반짝임 (받은 픽셀 그림, 정사각 칸 × n프레임). 없으면 기존 파티클로 대체
+const SPARK = { img: null, s: 9, n: 0 };
+{ const im = new Image(); im.onload = () => { if (im.height >= 3 && im.width % im.height === 0) { SPARK.s = im.height; SPARK.n = im.width / im.height; SPARK.img = im; } }; im.src = 'assets/fx/ambush_spark.png'; }
+function fxSpark(x, y) { if (SPARK.img) G.fx.push({ k: 'spark', x, y, life: 0.42, max: 0.42 }); else fxBurst(x, y, 10, ['#ffffff', '#ffe066', '#f2a33a'], 44); }
+{ const im = new Image(); im.onload = () => { if (im.height >= 4 && im.width >= im.height) { PERCH.fh = im.height; PERCH.fw = Math.round(im.height * 24 / 14); PERCH.n = Math.max(1, Math.floor(im.width / PERCH.fw)); PERCH.img = im; } }; im.src = 'assets/decor/perch_tuft.png'; }
 for (const k of ['move', 'eaten']) {
   const im = new Image();
   im.onload = () => { try {
@@ -582,43 +620,114 @@ function lookAt(x, y, dt) {
   const want = clamp(Math.atan2(ly, Math.max(lx, 2)) - 0.25, -0.7, 0.9);
   M.headAng += (want - M.headAng) * Math.min(1, dt * 6);
 }
+function perch() { // 사마귀마다 한 번 정해지는 단골 자리 (저장)
+  const r = rec();
+  if (!r.perch || !SURF[r.perch.s]) r.perch = { s: 1, t: Math.round(SURF[1].len * (0.6 + Math.random() * 0.14)) };
+  return r.perch;
+}
+// 가까이 보기: 좁은 화면에서 사마귀 주변을 확대해 따라가요. 입력 좌표는 getBoundingClientRect로 자동 보정돼요.
+const CAM = { z: 1, x: 0, y: 0 };
+function camUpdate(dt) {
+  if (!M || !S || !S.active) return;
+  const narrow = cv.clientWidth < 560;
+  const close = ['strike', 'eat'].includes(M.state) && !RM;
+  const want = narrow && S.camZoom !== 'off' && (!G.mode || G.mode === 'food') && modal.hidden ? (close ? 2.15 : 1.7) : 1;
+  const zk = RM ? 1 : Math.min(1, dt * (close ? 3.5 : 2.2));
+  CAM.z += (want - CAM.z) * zk;
+  let fx = M.body.x || mPos().x, fy = (M.body.y || mPos().y) - 6;
+  const tgt = G.tw || (['notice', 'hunt', 'aim', 'strike'].includes(M.state) && M.prey);
+  if (tgt) { fx = fx * 0.6 + tgt.x * 0.4; fy = fy * 0.6 + tgt.y * 0.4; }
+  // 확대할 때는 화면 아래 빈 공간을 써서 사육장을 세로로 늘려요 (도구 버튼은 항상 보이게)
+  const view = $('#view'), cvH = cv.clientHeight || 1;
+  if (CAM.z > 1.003) {
+    const tools = $('.tools'), tray = $('#foodTray');
+    const below = (tools && !tools.hidden ? tools.offsetHeight : 0) + (tray && !tray.hidden ? tray.offsetHeight : 0) + 34;
+    const room = window.innerHeight - view.getBoundingClientRect().top - below;
+    view.style.height = Math.round(clamp(cvH * CAM.z, cvH, Math.max(cvH, room))) + 'px';
+  } else if (view.style.height) view.style.height = '';
+  const vw = SW / CAM.z, vh = Math.min(SH, SH * view.clientHeight / (cvH * CAM.z));
+  const cx = clamp(fx - vw / 2, 0, SW - vw), cy = clamp(fy - vh / 2, 0, SH - vh);
+  const pk = RM ? 1 : Math.min(1, dt * 3);
+  CAM.x += (cx - CAM.x) * pk; CAM.y += (cy - CAM.y) * pk;
+  CAM.x = clamp(CAM.x, 0, SW - vw); CAM.y = clamp(CAM.y, 0, SH - vh);
+  if (want === 1 && CAM.z < 1.003) { CAM.z = 1; CAM.x = CAM.y = 0; if (cv.style.transform) cv.style.transform = ''; return; }
+  const k = cv.clientWidth / SW;
+  cv.style.transform = `translate(${(-CAM.x * CAM.z * k).toFixed(2)}px, ${(-CAM.y * CAM.z * k).toFixed(2)}px) scale(${CAM.z.toFixed(4)})`;
+}
+function zoomBtnSync() { const b = $('#zoomBtn'); if (!b || !S) return; const on = S.camZoom !== 'off'; b.setAttribute('aria-pressed', on); b.textContent = on ? '전체 보기' : '가까이'; }
+function linedUp(p, extra = 0) {
+  const dx = p.x - M.head.x, dy = p.y - M.head.y;
+  return (dx * M.flip >= -3) && Math.hypot(dx, dy) < reachPx() + extra + (p.first && S.tut < 2 ? 4 : 0);
+}
 function setState(s) { M.state = s; M.st = 0; }
 
 function updateMantis(dt) {
   const r = rec();
   M.st += dt;
   // 핀셋이 들려 있으면 하던 일을 멈추고 지켜봐요 (사냥·먹기·탈피 같은 중요한 일은 그대로)
-  if (G.tw && ['idle', 'walk', 'groom', 'look', 'toDrop', 'hunt'].includes(M.state) && r.full < 95 && M.restT <= 0) { M.planT = 0; M.plan = null; setState('watch'); }
-  M.petCd -= dt; M.restT -= dt;
+  if (G.tw && ['idle', 'walk', 'groom', 'notice', 'aim', 'toDrop', 'hunt'].includes(M.state) && r.full < 95 && M.restT <= 0) { M.planT = 0; M.plan = null; wakeUp(true); setState('watch'); }
+  M.petCd -= dt; M.restT -= dt; M.swatCd -= dt; M.wiggle = Math.max(0, M.wiggle - dt * 0.9);
   if (M.say) { M.say.t -= dt; if (M.say.t <= 0) M.say = null; }
   const ease = (cur, tgt, k = 8) => cur + (tgt - cur) * Math.min(1, dt * k);
-  let wantGroom = 0, wantDrink = 0, wantHold = 0, wantDisp = 0, wantTurn = 0;
+  let wantGroom = 0, wantDrink = 0, wantHold = 0, wantDisp = 0, wantTurn = 0, wantAlert = 0, wantRest = 0;
 
   switch (M.state) {
     case 'idle': {
       M.walking = false;
-      M.headAng = ease(M.headAng, Math.sin(G.t * 0.4) * 0.25, 2);
+      // A short lookout leads into a longer, visibly folded pause. Timing varies, the order does not.
+      const home = perch(), atHome = M.surf === home.s && Math.abs(M.t - home.t) < 7, onFloor = M.surf === 0;
+      // 단골 자리에서는 길게 망을 보고, 바닥에서는 접고 쉬지 않아요(드러난 곳이라 경계).
+      // 돌아온 직후: 단골 자리에서 졸고 있어요. 건드리거나 손가락을 가까이 가져가면 깨요
+      const ptr = gazePtr();
+      if (M.sleepy) { M.sleepT -= dt; M.wanderT = Math.max(M.wanderT, 2); M.st = Math.max(M.st, 5); if (M.sleepT <= 0 || (ptr && !G.mode && Math.hypot(ptr.x - M.head.x, ptr.y - M.head.y) < 60)) { wakeUp(); break; } }
+      if (ptr && !M.sleepy && M.restT <= 0 && !G.mode) M.st = Math.min(M.st, 1.0); // 빈손으로 움직이면 고개를 들어요. 먹이를 든 손은 쉬는 사마귀를 깨우지 않아요(기다릴지 판단할 여지)
+      const scanning = !M.sleepy && M.restT <= 0 && (onFloor || M.st < (atHome ? 3.4 : 2.1));
+      wantAlert = scanning ? (atHome ? 1 : 0.85) : 0; wantRest = scanning ? 0 : 1;
+      const sweep = atHome ? 0.34 : 0.20;
+      if (ptr && scanning) {
+        lookAt(ptr.x, ptr.y, dt); wantAlert = 1;
+        M.wanderT = Math.max(M.wanderT, 1.5);
+        // 뒤쪽에서 움직이면 몸을 돌려 처다봐요
+        M.behindT = (ptr.x - M.head.x) * M.flip < -8 ? M.behindT + dt : 0;
+        if (M.behindT > 0.7) { M.flip = -M.flip; M.behindT = 0; }
+        // 앞다리 닿는 곳에서 손가락을 꼬물거리면 장난으로 낚아채요 (도구를 들지 않았을 때만)
+        if (!G.mode && M.wiggle > 3 && M.swatCd <= 0 && (ptr.x - M.head.x) * M.flip > -2 && Math.hypot(ptr.x - M.head.x, ptr.y - M.head.y) < reachPx() + 12) { M.swatCd = 9; setState('swat'); break; }
+      } else M.headAng = ease(M.headAng, scanning ? (RM ? -0.32 : -0.30 + Math.sin(M.st * (atHome ? 1.7 : 3.0)) * sweep) : 0.52, 4);
       M.wanderT -= dt;
+      if (!scanning && M.restPose > 0.92 && !RM) { M.zT = (M.zT || 0) - dt; if (M.zT <= 0) { M.zT = 2.4; G.fx.push({ k: 'text', x: M.head.x + M.flip * 3, y: M.head.y - 5, vy: -7, life: 1.3, text: 'z', color: '#eef6ff' }); } } else M.zT = 0.9;
       // 우선순위: 탈피 > 사냥 > 물 > 산책
       if (r.stage < 4 && r.xp >= STAGES[r.stage].need && r.full >= 35) { setState('molt'); say('으쌰...!'); break; }
       if (S.tut >= 1 && r.stage === 4 && S.layT > 210 && r.full >= 50) { setState('lay'); break; }
       const p = targetPrey();
       if (p && M.restT <= 0) {
-        if (r.full >= 95) { if (G.t - M.fullSaid > 8) { say('배불러~'); M.fullSaid = G.t; } }
-        else { M.prey = p; setState('hunt'); break; }
+        if (r.full >= 95) { lookAt(p.x, p.y, dt); if (G.t - M.fullSaid > 8) { say('배불러~'); M.fullSaid = G.t; } }
+        else {
+          // 알아채기: 살피던 중이면 곧바로, 접고 쉬던 중이면 몸을 일으키느라 조금 늦게
+          M.prey = p; M.noticeDur = M.sleepy ? 1.4 : M.restPose > 0.5 ? 1.0 : 0.25;
+          // 매복 후보: 고개를 들고 살피던 중 + 바로 앞에 놓인 먹이 → 걸어가지 않고 곧장 낚아채면 성공
+          M.ambush = M.noticeDur < 0.5 && !p.tw; M.fromRest = !M.ambush; wakeUp(true);
+          if (!RM) fxBang(M.head.x, M.head.y - mSize() * 0.2 - 8);
+          AU.sfx('notice'); setState('notice'); break;
+        }
       }
-      if (G.drops.length && r.hyd < 92) { const d = G.drops.reduce((a, b) => (Math.abs(b.t - M.t) + (b.s !== M.surf) * 80 < Math.abs(a.t - M.t) + (a.s !== M.surf) * 80 ? b : a)); M.dropT = d; setState('toDrop'); break; }
+      if (G.drops.length && r.hyd < 92 && !M.sleepy) { const d = G.drops.reduce((a, b) => (Math.abs(b.t - M.t) + (b.s !== M.surf) * 80 < Math.abs(a.t - M.t) + (a.s !== M.surf) * 80 ? b : a)); M.dropT = d; setState('toDrop'); break; }
       if (M.wanderT <= 0) {
-        M.wanderT = rand(5, 11);
-        if (Math.random() < 0.25) { setState('groom'); break; }
-        const s = Math.random() < 0.6 ? 1 : 0;
-        M.goal = { s, t: rand(10, SURF[s].len - 10) };
+        M.wanderT = rand(5.8, 8.2);
+        M.quietTurn++;
+        if (M.quietTurn % 3 === 0) { setState('groom'); break; }
+        if (onFloor) M.wanderT = rand(2.6, 4); // 바닥은 오래 머물지 않아요
+        if (!atHome && (onFloor || M.quietTurn % 2 === 1)) M.goal = { s: home.s, t: home.t }; // 단골 자리로 돌아가기
+        else { // 단골 자리 근처를 잠깐 산책했다가 돌아와요
+          const len = SURF[M.surf].len;
+          const sign = M.t < len * 0.35 ? 1 : M.t > len * 0.65 ? -1 : M.flip;
+          M.goal = { s: M.surf, t: clamp(M.t + sign * rand(22, 43), 12, len - 12) };
+        }
         setState('walk');
       }
       break;
     }
     case 'walk':
-      if (targetPrey() && r.full < 95 && M.restT <= 0) { setState('idle'); break; }
+      if ((targetPrey() && r.full < 95 || G.drops.length && r.hyd < 92) && M.restT <= 0) { setState('idle'); break; }
       if (stepMove(M.goal.s, M.goal.t, dt) || M.st > 25) setState('idle');
       break;
     case 'hunt': {
@@ -626,13 +735,34 @@ function updateMantis(dt) {
       if (!p || !G.prey.includes(p)) { setState('idle'); break; }
       M.planT -= dt;
       if (!M.plan || M.planT <= 0) { M.plan = planFor(p); M.planT = 0.6; }
-      const dist = Math.hypot(p.x - M.head.x, p.y - M.head.y);
-      const front = Math.sign(p.x - M.head.x) === M.flip || Math.abs(p.x - M.head.x) < 4;
-      if (dist < reachPx() && front) { setState('strike'); AU.sfx('strike'); break; }
+      if (linedUp(p)) {
+        M.walking = false; M.aimLost = 0; setState('aim'); AU.sfx('ready'); break;
+      }
       const arrived = stepMove(M.plan.s, M.plan.t, dt, 1.25);
       if (arrived) { M.walking = false; M.flip = M.plan.side; }
       lookAt(p.x, p.y, dt);
       if (M.st > 40) setState('idle');
+      break;
+    }
+    case 'notice': {
+      const p = M.prey;
+      if (!p || !G.prey.includes(p)) { setState('idle'); break; }
+      M.walking = false; lookAt(p.x, p.y, dt);
+      const k = clamp(M.st / M.noticeDur, 0, 1);
+      wantAlert = k; wantRest = 1 - k;
+      if (M.st >= M.noticeDur) { M.plan = null; setState(linedUp(p) ? 'aim' : 'hunt'); if (M.state === 'aim') { M.aimLost = 0; AU.sfx('ready'); } else M.ambush = false; }
+      break;
+    }
+    case 'aim': {
+      const p = M.prey;
+      if (!p || !G.prey.includes(p)) { setState('idle'); break; }
+      wantAlert = 1; wantRest = 0.40; M.walking = false;
+      M.strike = ease(M.strike, -0.32, 7); // 낫을 뒤로 당겨 힘을 모으는 예비 동작
+      lookAt(p.x, p.y, dt);
+      M.aimLost = linedUp(p, 5) ? 0 : M.aimLost + dt;
+      if (M.aimLost > 0.14) { M.planT = 0; M.ambush = false; setState('hunt'); break; }
+      if (M.st >= (p.first && S.tut < 2 ? 0.53 : 0.36) && linedUp(p, 4)) { setState('strike'); AU.sfx('strike'); }
+      else if (M.st > 0.85) { M.planT = 0; M.ambush = false; setState('hunt'); }
       break;
     }
     case 'strike': {
@@ -643,7 +773,10 @@ function updateMantis(dt) {
       if (st >= 0.15 && !M.resolved) {
         M.resolved = true;
         const p = M.prey;
-        const ok = p && G.prey.includes(p) && (p.tw || (Math.hypot(p.x - M.claw.x, p.y - M.claw.y) < 9 + reachPx() * 0.35 && (Math.random() < 0.78 || M.misses >= 2))); // 핀셋 먹이는 항상 성공
+        const close = p && Math.hypot(p.x - M.claw.x, p.y - M.claw.y) < 9 + reachPx() * 0.35;
+        const guided = p && p.first && S.tut < 2 && linedUp(p, 7);
+        const ok = p && G.prey.includes(p) && (p.tw || guided || (M.ambush && (close || linedUp(p, 6))) || (close && (Math.random() < 0.78 || M.misses >= 2))); // 매복은 관찰의 보상: 닿으면 반드시 잡아요
+        if (ok && S.tut === 0) S.tut = 1; // 핀셋이 첫 성공이어도 같은 관찰 안내
         if (ok) {
           G.prey.splice(G.prey.indexOf(p), 1);
           M.held = p.type; M.misses = 0;
@@ -652,11 +785,21 @@ function updateMantis(dt) {
           hitStop(0.07 + pr.full / 300, 1 + pr.full / 12); AU.sfx('thud'); fxSnap(M.claw.x, M.claw.y, M.flip); if (!RM) G.flash = 0.12; fxRing(M.claw.x, M.claw.y, '#fffbe0', 10 + pr.full, 0.22);
           fxGlow(M.claw.x, M.claw.y, 5, ['#fff6b0', '#ffffff'], 26, 0.5, 0);
           if (pr.id === 'moth' || pr.id === 'hopper') mission('catchBig', 1);
+          M.perfect = M.ambush && !p.tw; M.ambush = false;
+          if (M.perfect) { // 완벽한 매복: 반짝임 + 차임 + 연속 기록 (보상은 다 먹은 뒤 두 배)
+            fxSpark(M.claw.x + M.flip * 2, M.claw.y); hitStop(0.12, 1.5 + pr.full / 12);
+            setTimeout(() => AU.sfx('perfect'), 70);
+            S.ambushStreak = (S.ambushStreak || 0) + 1; S.ambushBest = Math.max(S.ambushBest || 0, S.ambushStreak); S.ambushTotal = (S.ambushTotal || 0) + 1;
+            fxText(M.head.x, M.head.y - mSize() * 0.2 - 10, S.ambushStreak >= 2 ? `완벽한 매복! ×${S.ambushStreak}` : '완벽한 매복!', '#ffe066');
+            if (!S.ambushHint) { S.ambushHint = 1; setTimeout(() => toast('<b>완벽한 매복!</b> 고개를 들고 살피는 순간, 바로 앞에 주면 곧장 낚아채요. 하트가 두 배!', 'tip', 4600), 900); }
+            else if (S.ambushStreak === S.ambushBest && S.ambushStreak >= 3) setTimeout(() => toast(`매복 연속 <b>${S.ambushStreak}번</b>! 새 기록이에요`, 'big', 2400), 900);
+          }
           if (p.tw) { say(pick(['잡았다!', '핀셋 최고!', '냠!']), 1.2); if (!S.twHint2) { S.twHint2 = 1; setTimeout(() => toast('잘했어요! 먹는 동안 위쪽 <b>사진기</b>로 찰칵 찍을 수도 있어요', 'tip', 3200), 500); } }
         } else {
-          M.misses++; AU.sfx('miss');
+          M.misses++; AU.sfx('miss'); M.ambush = false; S.ambushStreak = 0;
           if (p) { p.vx = rand(-60, 60); p.vy = rand(-60, -20); if (p.move === 'hop' || p.move === 'crawl') { p.onFloor = false; p.vy = -70; } }
-          if (Math.random() < 0.6) say(pick(['놓쳤다!', '앗!', '다시!']), 1.2);
+          if (M.misses === 1 && !close && G.mode === 'food') { $('#modeHint').textContent = '너무 멀었어요. 고개 바로 앞쪽에 놓아 봐요'; }
+          if (M.misses <= 2 && !RM) fxRing(M.head.x + M.flip * 2, M.head.y, '#fff6d0', reachPx(), 0.55); // 앞다리가 닿는 범위
         }
       }
       if (st > 0.52) { M.resolved = false; M.strike = 0; setState(M.held ? 'eat' : 'hunt'); if (M.held) AU.sfx('munch'); }
@@ -680,22 +823,26 @@ function updateMantis(dt) {
     case 'eat': {
       wantHold = 1; M.walking = false;
       M.headAng = ease(M.headAng, 0.35, 4);
-      if (Math.floor(M.st / 0.9) !== Math.floor((M.st - dt) / 0.9)) { AU.sfx('munch'); fxCrumb(M.claw.x, M.claw.y, PREY_CRUMB[M.held] || '#c8a060'); if (M.st < 0.1) fxText(M.head.x, M.head.y - mSize() * 0.2 - 6, '냠냠', '#fff2c0'); } // 냠·냠·냠 … 쉼 (0.9초 리듬)
+      if (Math.floor(M.st / 0.9) !== Math.floor((M.st - dt) / 0.9)) { AU.sfx('munch'); fxCrumb(M.claw.x, M.claw.y, PREY_CRUMB[M.held] || '#c8a060'); fxText(M.head.x + M.flip * 4, M.head.y - mSize() * 0.2 - 6, M.st < 0.1 ? '냠냠' : '냠', '#fff2c0'); } // 냠·냠·냠 … 쉼 (0.9초 리듬)
       if (M.st > M.eatDur) {
         const pr = PREY_BY_ID[M.held];
         r.full = clamp(r.full + pr.full, 0, 100); r.xp += pr.xp; r.joy = clamp(r.joy + 18, 0, 40);
-        const val = Math.round(pr.reward * coinMult());
-        spawnHearts(clamp(Math.round(pr.reward / 5), 1, 6), val, M.head.x, M.head.y);
-        AU.sfx('heart'); say(pick(['냠냠!', '맛있다!', '최고야!', '또 줘!']), 1.4);
+        const val = Math.round(pr.reward * coinMult() * (M.perfect ? 2 : 1));
+        spawnHearts(clamp(Math.round(pr.reward / 5), 1, 6) + (M.perfect ? 1 : 0), val, M.head.x, M.head.y);
+        // 처음 한 번: 쉬던 중에 준 먹이는 느렸다는 걸 몸짓 다음에 알려줘요 (판단 단서)
+        if (!M.perfect && M.fromRest && S.tut >= 2 && !S.restHint) { S.restHint = 1; setTimeout(() => toast('쉬고 있을 땐 일어나느라 느려요. <b>고개를 들고 두리번거릴 때</b> 주면 더 빨리 잡아요', 'tip', 4200), 2600); }
+        M.perfect = false; M.fromRest = false;
+        AU.sfx('heart'); if (S.tut < 2 || Math.random() < 0.3) say(pick(['냠냠!', '맛있다!', '최고야!', '또 줘!']), 1.4);
         M.held = null;
         G.frassQ = (G.frassQ || []); G.frassQ.push(rand(4, 9));
-        if (S.tut === 1) { S.tut = 2; setTimeout(() => toast('하트가 나왔어요! 하트를 <b>톡</b> 눌러서 동전을 모아요', 'tip', 3400), 400); }
+        if (S.tut === 1) { S.tut = 2; save(); setTimeout(() => toast('하트가 나왔어요! 하트를 <b>톡</b> 눌러서 동전을 모아요', 'tip', 2700), 2400); }
         setState('groom');
       }
       break;
     }
     case 'groom':
-      wantGroom = 1; M.walking = false;
+      wantGroom = 1; wantRest = 0.24; M.walking = false;
+      M.headAng = ease(M.headAng, 0.26, 5);
       if (M.st > 2.2) setState('idle');
       break;
     case 'toDrop': {
@@ -703,6 +850,7 @@ function updateMantis(dt) {
       if (!d || !G.drops.includes(d)) { setState('idle'); break; }
       const off = mSize() * 0.32;
       const gt = clamp(d.t - off * (d.t >= M.t ? 1 : -1), 0, SURF[d.s].len);
+      { const dp = surfPos(d.s, d.t); lookAt(dp.x, dp.y - 2, dt); }
       if (stepMove(d.s, gt, dt)) { M.flip = d.t >= M.t ? 1 : -1; setState('drink'); AU.sfx('drink'); }
       if (M.st > 30) setState('idle');
       break;
@@ -717,6 +865,20 @@ function updateMantis(dt) {
         spawnHearts(1, Math.round(2 * coinMult()), M.head.x, M.head.y);
         mission('drink', 1); say('꿀꺽!', 1);
         setState('idle');
+      }
+      break;
+    }
+    case 'swat': { // 손가락을 먹이인 줄 알고 장난으로 낚아채기 (보상 없음, 기분만 조금)
+      M.walking = false; wantAlert = 1; wantRest = 0.3;
+      const st = M.st;
+      if (G.ptr) lookAt(G.ptr.x, G.ptr.y, dt);
+      M.strike = st < 0.35 ? ease(M.strike, -0.32, 7) : st < 0.4 ? -0.32 + 1.32 * (st - 0.35) / 0.05 : st < 0.52 ? 1 : Math.max(0, 1 - (st - 0.52) / 0.22);
+      if (st >= 0.36 && !M.swatted) { M.swatted = true; AU.sfx('swat'); fxSnap(M.claw.x, M.claw.y, M.flip); }
+      if (st > 0.9) {
+        M.swatted = false; M.strike = 0; M.wiggle = 0; r.joy = clamp(r.joy + 5, 0, 40);
+        say(pick(['앗, 손가락이네!', '먹이인 줄...', '헤헤', '다음엔 안 속아!']), 1.4);
+        if (!S.swatHint) { S.swatHint = 1; setTimeout(() => toast('사마귀는 <b>움직이는 것</b>에 반응해요. 손가락을 천천히 움직여 보세요', 'tip', 3600), 700); }
+        setState('groom');
       }
       break;
     }
@@ -748,8 +910,10 @@ function updateMantis(dt) {
   M.groom = ease(M.groom, wantGroom, 6);
   M.drink = ease(M.drink, wantDrink, 6);
   M.display = ease(M.display, wantDisp, wantDisp ? 9 : 4);
+  M.alertPose = ease(M.alertPose, wantAlert, 9);
+  M.restPose = ease(M.restPose, wantRest, 8);
   M.headTurn = wantTurn;
-  if (M.state !== 'strike' && M.state !== 'watch') M.strike = ease(M.strike, 0, 12);
+  if (M.state !== 'strike' && M.state !== 'watch' && M.state !== 'aim' && M.state !== 'swat') M.strike = ease(M.strike, 0, 12);
 }
 
 function doMolt() {
@@ -780,6 +944,7 @@ function scenePt(e) { const rc = cv.getBoundingClientRect(); return { x: (e.clie
 cv.addEventListener('pointerdown', e => {
   AU.init();
   const p = scenePt(e);
+  G.ptr = p; G.ptrT = G.t;
   cv.setPointerCapture(e.pointerId);
   if (G.mode === 'arrange') { // 장식 끌어서 옮기기
     const ids = Object.keys(S.decor).filter(k => S.decor[k] && decorRect(k, S.decorX));
@@ -811,19 +976,30 @@ cv.addEventListener('pointerdown', e => {
   if (G.mode === 'food' && G.foodSel && S.feedMode !== 'tweez') { dropPrey(G.foodSel, p.x, p.y); return; }
   if (G.mode === 'spray') { G.spraying = true; G.sprayPos = p; G.sprayT = 0; return; }
   if (onM) { petMantis(); return; }
+  if (!G.mode) { // 빈 곳을 톡: 유리를 두드린 것처럼. 사마귀가 그쪽을 처다봐요
+    fxRipple(p.x, p.y, 5, '#eef8ff'); AU.sfx('glass');
+    if (M.sleepy) wakeUp();
+  }
 });
 cv.addEventListener('pointermove', e => {
+  { // 손가락·커서를 눈으로 좌아요. 머리 근처에서 꼬물거리면 장난기가 쌓여요
+    const q = scenePt(e);
+    if (G.ptr && M && G.t - G.ptrT < 0.5 && Math.hypot(q.x - M.head.x, q.y - M.head.y) < 50) M.wiggle = Math.min(5, M.wiggle + Math.hypot(q.x - G.ptr.x, q.y - G.ptr.y) / 12);
+    G.ptr = q; G.ptrT = G.t;
+  }
   if (G.tw) twMove(scenePt(e));
   if (G.spraying) G.sprayPos = scenePt(e);
   if (G.drag) { const p = scenePt(e), r = decorRect(G.drag.id, S.decorX); S.decorX[G.drag.id] = Math.round(clamp(p.x - G.drag.off, 8 + r.w / 2, SW - 8 - r.w / 2)); }
 });
-const endSpray = e => { if (G.tw && e && e.type !== 'pointerleave') twUp(scenePt(e)); G.spraying = false; if (G.drag) { G.drag = null; AU.sfx('click'); save(); } };
+const endSpray = e => { if (e && e.type === 'pointerleave' && e.pointerType === 'mouse') G.ptrT = -9; if (G.tw && e && e.type !== 'pointerleave') twUp(scenePt(e)); G.spraying = false; if (G.drag) { G.drag = null; AU.sfx('click'); save(); } };
 cv.addEventListener('pointerup', endSpray); cv.addEventListener('pointercancel', endSpray); cv.addEventListener('pointerleave', endSpray);
 
 function petMantis() {
   const r = rec();
   M.taps = M.taps.filter(t => G.t - t < 1.6); M.taps.push(G.t);
-  if (['strike', 'eat', 'molt', 'lay'].includes(M.state)) return;
+  if (['strike', 'eat', 'molt', 'lay', 'swat'].includes(M.state)) return;
+  if (M.sleepy) { wakeUp(); return; }
+  if (G.t - (M.wokeT ?? -9) < 1.4) return; // 막 깨어나 하품하는 중
   if (M.taps.length >= 3 && r.stage === 4) {
     M.taps = []; setState('display'); AU.sfx('wow');
     fxBang(M.head.x, M.head.y - mSize() * 0.2 - 8); hitStop(0.06, 2.5);
@@ -945,7 +1121,7 @@ function handFrame() {
   if (M.groom > 0.5) return 7;
   if (M.drink > 0.5) return 8;
   if (M.walking) return [0, 1, 2, 3][Math.floor(M.walk * 0.9) % 4];
-  if (M.state === 'hunt' || (M.state === 'watch' && G.tw && G.tw.ready)) return 4;
+  if (M.state === 'hunt' || M.state === 'aim' || (M.state === 'watch' && G.tw && G.tw.ready)) return 4;
   return 0;
 }
 function drawHandMantis(x, y, ang) {
@@ -1150,6 +1326,7 @@ function drawFxFancy() {
   for (const f of G.fx) {
     const k = f.max ? 1 - f.life / f.max : 0;
     if (f.k === 'ring') { ctx.globalAlpha = clamp(f.life / f.max * 1.4, 0, 1); ctx.fillStyle = f.c; const r = 1 + (f.r1 - 1) * (1 - Math.pow(1 - k, 3)); pxRing(f.x, f.y, r, r); }
+    else if (f.k === 'spark') { ctx.globalAlpha = 1; const fr = Math.min(SPARK.n - 1, Math.floor(k * SPARK.n)), s = SPARK.s; ctx.drawImage(SPARK.img, fr * s, 0, s, s, Math.round(f.x - s / 2), Math.round(f.y - s / 2), s, s); }
     else if (f.k === 'ripple') { ctx.globalAlpha = clamp(f.life / f.max, 0, 0.8); ctx.fillStyle = f.c; const r = 1 + f.w * k; pxRing(f.x, f.y, r, r * 0.3); }
     else if (f.k === 'confetti') { ctx.globalAlpha = clamp(f.life * 2, 0, 1); ctx.fillStyle = f.c; const w = Math.abs(Math.cos(f.spin)) > 0.4 ? 2 : 1; ctx.fillRect(Math.round(f.x), Math.round(f.y), w, 3 - w); }
     else if (f.k === 'coinfly') { ctx.globalAlpha = 1; const fr = Math.floor(G.t * 12 + f.max * 10) % 4; const w = [10, 6, 2, 6][fr]; ctx.drawImage(SPR.coin, 0, 0, 10, 10, Math.round(f.x - w / 2), Math.round(f.y) - 5, w, 10); }
@@ -1203,7 +1380,7 @@ function render() {
   const res = useHand() ? drawHandMantis(pos.x + jit, pos.y, pos.ang) : drawMantis(dyn, sp, {
     ox: pos.x + jit, oy: pos.y, size: mSize(), flip: M.flip, rot: pos.ang, stage: r.stage, t: G.t,
     walk: M.walk, walking: M.walking, strike: M.strike, hold: M.hold, groom: M.groom, drink: M.drink, display: M.display,
-    headTurn: M.headTurn, headAng: M.headAng, shiny: r.shiny && r.showShiny, night, metalT: G.t * 2,
+    headTurn: M.headTurn, headAng: M.headAng, alertPose: M.alertPose, restPose: M.restPose, noAnim: RM, shiny: r.shiny && r.showShiny, night, metalT: G.t * 2,
     preyHold: M.held ? (x, y) => drawHeld(x, y, -M.flip) : null,
   });
   M.head = res.head; M.claw = res.claw; M.body = res.body;
@@ -1218,6 +1395,15 @@ function render() {
   dyn.rim(6, 12, SW - 7, 204);
   dyn.outline(6, 12, SW - 7, 204);
   dynCtx.putImageData(dyn.img, 0, 0);
+  if (PERCH.img && rec().perch) { const pp = surfPos(rec().perch.s, rec().perch.t), fr = PERCH.n > 1 && !RM ? Math.floor(G.t * 1.2) % PERCH.n : 0;
+    ctx.drawImage(PERCH.img, fr * PERCH.fw, 0, PERCH.fw, PERCH.fh, Math.round(pp.x - PERCH.fw / 2), Math.round(pp.y - PERCH.fh + 4), PERCH.fw, PERCH.fh); }
+  // 사마귀가 초록 배경에 묻히지 않게: 주변은 아주 살짝 어둡게, 사마귀 둘레는 살짝 밝게
+  { const bx = M.body.x || pos.x, by = (M.body.y || pos.y) - mSize() * 0.15, r0 = mSize() * 0.9;
+    const gr = ctx.createRadialGradient(bx, by, r0 * 0.25, bx, by, r0 * 4.2);
+    gr.addColorStop(0, night ? 'rgba(200,215,255,0.10)' : 'rgba(255,252,225,0.16)'); gr.addColorStop(0.3, 'rgba(255,255,255,0)'); gr.addColorStop(1, night ? 'rgba(4,8,20,0.20)' : 'rgba(12,34,18,0.17)');
+    ctx.fillStyle = gr; ctx.fillRect(0, 0, SW, SH); }
+  // 작은 먹이는 둘레에 옅은 빛을 둘러 휴대폰에서도 보이게
+  if (!(FLY.move && FLY.move.s >= 5)) for (const p of G.prey) { if (p.move === 'held') continue; ctx.fillStyle = night ? 'rgba(220,230,255,0.28)' : 'rgba(255,255,235,0.42)'; ctx.fillRect(Math.round(p.x) - 3, Math.round(p.y) - 4, 7, 6); ctx.fillRect(Math.round(p.x) - 2, Math.round(p.y) - 5, 5, 8); }
   ctx.drawImage(dynCv, 0, 0);
 
   // 이펙트
@@ -1362,7 +1548,7 @@ function renderTray() {
 }
 function foodHint() {
   const n = PREY_BY_ID[G.foodSel].ko;
-  return S.feedMode === 'tweez' ? `${n}: 테라리움을 눌러 핀셋으로 집어요 (키보드: Enter)` : `${n}: 테라리움을 눌러서 넣어요`;
+  return S.feedMode === 'tweez' ? `${n}: 테라리움을 눌러 핀셋으로 집어요 (키보드: Enter)` : `${n}: 고개가 향한 앞쪽에 놓아 봐요`;
 }
 $('#foodTray').addEventListener('click', e => {
   if (e.target.closest('[data-back-tray]')) { AU.sfx('click'); const m = G.mode; setMode(m); if (m === 'arrange') { save(); toast('장식 자리를 저장했어요!', '', 1600); } return; }
@@ -1822,6 +2008,7 @@ function frame(ts) {
   if (G.hitstop > 0) G.hitstop -= dt; // 멈칫: 잡는 순간 아주 잠깐 시간이 멈춰요
   else if (modal.hidden || !['opening'].includes(modalKind)) update(dt);
   render();
+  camUpdate(dt);
   requestAnimationFrame(frame);
 }
 function startGame(isNew) {
@@ -1834,9 +2021,13 @@ function startGame(isNew) {
   if (!isNew && away > 120) {
     const r = rec();
     r.full = Math.max(15, r.full - away * 0.05); r.hyd = Math.max(15, r.hyd - away * 0.06); r.clean = Math.max(30, r.clean - away * 0.01);
-    setTimeout(() => toast(`어서 와요! <b>${esc(j(r.name, '이/가'))}</b> 기다리고 있었어요`, 'big', 3000), 500);
+    // 귀환 장면: 단골 자리에서 졸고 있는 모습부터. 일지 한 줄만 남기고 막지 않아요
+    const home = perch(); M.surf = home.s; M.t = home.t; M.sleepy = true; M.sleepT = 40; M.restPose = 1; M.st = 9; M.wanderT = 6;
+    const line = awayLine(away, r);
+    S.journal = [...(S.journal || []), { t: Date.now(), text: line }].slice(-20);
+    setTimeout(() => toast(`${line} <b>톡</b> 건드려 깨워 볼까요?`, 'tip', 4600), 600);
   }
-  applyIcons(); hud(); fit(); save();
+  applyIcons(); hud(); fit(); save(); zoomBtnSync();
   if (isNew) {
     setTimeout(() => toast(`<b>${esc(j(rec().name, '이/가'))}</b> 태어났어요! 아직 1령 아기예요`, 'big', 3000), 300);
     setTimeout(() => toast('<b>먹이</b> 버튼을 누르고 <b>초파리</b>를 골라서 테라리움을 톡! 눌러 보세요', 'tip', 6000), 3400);
@@ -1844,7 +2035,12 @@ function startGame(isNew) {
   if (!started) { started = true; requestAnimationFrame(frame); }
 }
 
-window.__dbg = { G, get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand(), AU, MUS, FLY };
+{ // 안내 문구는 바뀐 직후에만 또렷하고, 3초 뒤 옅어져요 (관찰을 가리지 않게)
+  const mh = $('#modeHint'); let lastHint = '', hintT = 0;
+  new MutationObserver(() => { const t = mh.textContent; if (t === lastHint) return; lastHint = t; mh.classList.remove('faded'); clearTimeout(hintT); hintT = setTimeout(() => mh.classList.add('faded'), 3200); }).observe(mh, { childList: true, characterData: true, subtree: true });
+}
+$('#zoomBtn').addEventListener('click', () => { AU.init(); AU.sfx('click'); S.camZoom = S.camZoom === 'off' ? 'auto' : 'off'; zoomBtnSync(); save(); });
+window.__dbg = { G, CAM, get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand(), AU, MUS, FLY };
 // 부팅
 $('#logoImg').src = portrait(SPECIES_BY_ID.neolj, { w: 48, h: 36 });
 applyIcons();
