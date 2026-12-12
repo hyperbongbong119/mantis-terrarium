@@ -254,6 +254,8 @@ input[type=text]{font:inherit;font-size:18px;padding:8px 10px;border:3px solid v
 .replay canvas{height:auto;width:min(100%,800px);min-width:0;flex:0 1 auto;object-fit:contain;border:none;max-height:calc(100% - 105px)}.rp-bot{width:100%}.rp-cap{overflow:hidden;max-width:100%;white-space:nowrap;text-overflow:ellipsis}.rp-btns button{padding:0 8px}.rp-btns button:disabled{background:#a2dc8b}.rp-btns button:last-child{background:#ffd280}
 .stage:has(.replay:not([hidden])) #toast{visibility:hidden}.stage:has(.diary:not([hidden])) .modehint{visibility:hidden}
 @media(max-width:720px){.stage:has(.rpbtn:not([hidden])) .modehint{right:118px;line-height:1.25}.rp-btns{gap:4px}}
+#lifeBar{display:flex;gap:8px}#lifeBar button{font:inherit;color:#30231b;flex:1;display:flex;align-items:center;gap:8px;padding:3px 12px;border:3px solid var(--ink);border-radius:9px;box-shadow:0 3px #0b1610,inset 0 -3px #0002;background:#ffd9c9;min-height:46px;cursor:pointer}#lifeBar img{width:27px;image-rendering:pixelated}#lifeBar small{margin-left:auto;color:#503c30}#lifeBar #gardenBtn{background:#ceeaa3}#lifeBar #gardenBtn.guest{background:#ffe180}#lifeBar button:active{transform:translateY(2px)}.lifePanel{max-width:660px;margin:auto}.lifePanel h2{padding-right:34px;overflow-wrap:anywhere}.lifePanel .row{justify-content:center;gap:6px;margin-bottom:10px}.lifePanel .btn{font-size:15px;min-height:44px;padding:5px 10px}.lifePanel canvas{display:block;width:100%;border:3px solid var(--ink);border-radius:9px;image-rendering:pixelated;touch-action:none;cursor:pointer}.lmsg{background:#e1efc8;color:#324321;border-radius:8px;padding:10px;margin:10px 0;font-size:15px}.bed38,.encounter{display:flex;align-items:center;justify-content:space-between;gap:8px;border:2px solid #836746;border-radius:9px;background:#fff8e3;padding:10px;margin:6px 0}.bed38>div{flex:1}.bed38 small,.bed38 meter{display:block;width:100%}.encounter{background:#ffe396;flex-wrap:wrap}.lifePanel small{color:#69543d}.sheet:has(.lifePanel){max-width:712px}.lifePanel .btn:disabled{opacity:.65}
+@media(max-width:680px){#lifeBar button{display:grid;grid-template-columns:29px 1fr;gap:0;text-align:left;padding:4px 7px;font-size:13px;line-height:1.35}#lifeBar img{grid-row:span 2;width:23px}#lifeBar small{margin:0;font-size:11px}.lifePanel .btn{font-size:13px;padding:4px 7px}.sheet:has(.lifePanel){padding:12px}.lifePanel h2{font-size:20px}.bed38,.lmsg{font-size:14px}}
 </style>
 </head>
 <body>
@@ -287,6 +289,7 @@ input[type=text]{font:inherit;font-size:18px;padding:8px 10px;border:3px solid v
     </div>
   </section>
 
+  <div id="lifeBar"><button id="bondBtn"><canvas id="face38" width="20" height="20" aria-hidden="true" style="width:26px;height:26px;grid-row:span 2;image-rendering:pixelated"></canvas><b>손 인사</b><small id="bondLabel">친밀 0</small></button><button id="gardenBtn"><img data-icon="decor" alt=""><b>작은 숲</b><small id="greenLabel">씨앗 3개</small></button></div>
   <button class="goal" id="goal" type="button" hidden aria-live="polite"></button>
   <main class="stage" id="stage">
     <div class="view" id="view"><canvas id="scene" width="384" height="216" aria-label="테라리움"></canvas></div>
