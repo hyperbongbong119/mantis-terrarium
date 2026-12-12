@@ -43,8 +43,8 @@ function newRec(id, shiny) {
 const AU = {
   // 소리 길: 효과(sfxBus)·음악(musBus) → master(전체 음소거) → 스피커. 모든 음량 변화는 부드럽게(setTargetAtTime)
   ctx: null, master: null, sfxBus: null, musBus: null, buf: {}, src: {},
-  FILES: ['strike', 'munch', 'miss', 'notice', 'perfect', 'wake'], // 교체 접점: assets/sfx/<이름>.ogg (+ .wav 예비). 못 읽으면 합성 소리
-  OGG: ['strike', 'munch', 'miss'], // .ogg가 실제로 있는 소리만 OGG를 먼저 시도
+  FILES: ['strike', 'munch', 'miss', 'notice', 'perfect', 'wake'],
+  OGG: ['strike', 'munch', 'miss'], // OGG 판이 있는 소리만 먼저 OGG로 찾아요 (나머지는 바로 WAV, 콘솔 404 없음) // 교체 접점: assets/sfx/<이름>.ogg (+ .wav 예비). 못 읽으면 합성 소리
   init() {
     if (this.ctx) { if (this.ctx.state === 'suspended' && document.visibilityState === 'visible') this.ctx.resume().catch(() => {}); return; }
     try {
@@ -148,10 +148,59 @@ const MUS = {
   STEP: { day: 0.3, night: 0.5 }, // 8분음 길이(초): 낮 100bpm, 밤 60bpm
   mode: null, step: 0, next: 0, timer: null, gains: {}, forced: null, live: 0, notes: 0, ticks: 0,
   hz(semi, base = 523.25) { return base * Math.pow(2, semi / 12); },
+  // 받은 음악(CC0). 곡이 끝나면 환경음만 흐르는 쉼(10~22초)을 두고 다음 곡으로 → 오래 켜 둬도 덜 질려요. 못 읽으면 아래 합성 음악으로 대체
+  X: {
+    tracks: { day: ['komiku_tournesol'], night: ['cynic_vaporware', 'cynic_newtown'] },
+    amb: { day: { f: 'amb_forest', a: 0.25, b: 43.485986 }, night: { f: 'amb_crickets', a: 0.25, b: 10.902063 } }, // 이음매 없는 루프 구간(초)
+    TGAIN: 0.21, AGAIN: 0.4, // 곡·환경음 크기: 곡은 예전 합성 음악보다 약 2dB 크게, 환경음은 곡보다 약 9dB 작게 (RMS 측정으로 맞춤)
+    buf: {}, fail: {}, cur: null, idx: { day: 0, night: 0 }, nextAt: 0, loading: false,
+  },
+  xLoad() {
+    const X = this.X, c = AU.ctx; if (X.loading || !c) return; X.loading = true;
+    const dec = ab => new Promise((res, rej) => { try { const p = c.decodeAudioData(ab, res, rej); if (p && p.then) p.then(res, rej); } catch (e) { rej(e); } });
+    const get = n => fetch(`assets/music/${n}.mp3`).then(r => { if (!r.ok || /text\/html/.test(r.headers.get('content-type') || '')) throw new Error('no ' + n); return r.arrayBuffer(); }).then(dec);
+    const m = this.want(), o = m === 'day' ? 'night' : 'day';
+    const order = [X.amb[m].f, X.tracks[m][0], X.amb[o].f, X.tracks[o][0], ...X.tracks[m].slice(1), ...X.tracks[o].slice(1)];
+    (async () => { for (const n of order) { try { X.buf[n] = await get(n); } catch (e) { X.fail[n] = 1; } this.tick(); } })(); // 하나씩 차례로 (작은 기기 배려)
+  },
+  xReady(m) { return this.X.tracks[m].some(n => this.X.buf[n]); },
+  xStop(t, fade) {
+    const cur = this.X.cur; if (!cur) return; this.X.cur = null;
+    try { cur.g.gain.cancelScheduledValues(t); cur.g.gain.setValueAtTime(cur.g.gain.value, t); cur.g.gain.linearRampToValueAtTime(0, t + fade); cur.s.stop(t + fade + 0.05); } catch (e) { /* 이미 멈춤 */ }
+  },
+  xTrack(c, t, m) {
+    const X = this.X;
+    if (X.cur && X.cur.mode !== m) { this.xStop(t, 2.5); X.nextAt = t + 3.5; } // 낮↔밤: 천천히 물러났다가 새 곡
+    if (X.cur && t >= X.cur.end - 0.05) { X.cur = null; X.nextAt = t + rand(10, 22); } // 곡 끝 → 환경음만 흐르는 쉼
+    if (X.cur || t < X.nextAt) return;
+    const list = X.tracks[m];
+    for (let k = 0; k < list.length; k++) {
+      const n = list[X.idx[m] % list.length]; X.idx[m]++;
+      const b = X.buf[n]; if (!b) continue;
+      const s = c.createBufferSource(), g = c.createGain(), t0 = t + 0.05;
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(X.TGAIN, t0 + 1.2);
+      s.buffer = b; s.connect(g); g.connect(this.trackBus); s.start(t0);
+      X.cur = { s, g, mode: m, name: n, end: t0 + b.duration };
+      return;
+    }
+  },
+  xAmb(c, t, m) {
+    const X = this.X, A = X.amb[m], b = X.buf[A.f];
+    if (!b || (X.amb.cur && X.amb.cur.mode === m)) return;
+    const old = X.amb.cur;
+    if (old) { try { old.g.gain.setTargetAtTime(0, t, 1.0); old.s.stop(t + 6); } catch (e) { /* 무시 */ } }
+    const s = c.createBufferSource(), g = c.createGain();
+    s.buffer = b; s.loop = true; s.loopStart = A.a; s.loopEnd = Math.min(A.b, b.duration - 0.01);
+    g.gain.setValueAtTime(0, t); g.gain.setTargetAtTime(X.AGAIN, t, 1.0);
+    s.connect(g); g.connect(AU.musBus); s.start(t, A.a); // 환경음은 사냥 때도 줄이지 않아요 (세계는 계속 살아 있게)
+    X.amb.cur = { s, g, mode: m };
+  },
   start() { // 여러 번 불러도 스케줄러는 하나
     if (this.timer || !AU.ctx) return;
     const c = AU.ctx;
-    for (const m of ['day', 'night']) { const g = this.gains[m] = c.createGain(); g.gain.value = 0; g.connect(AU.musBus); }
+    this.trackBus = c.createGain(); this.trackBus.connect(AU.musBus); // 곡(받은 음악·합성 음악)만 지나는 길: 사냥 때 여기만 줄여요
+    for (const m of ['day', 'night']) { const g = this.gains[m] = c.createGain(); g.gain.value = 0; g.connect(this.trackBus); }
+    this.xLoad();
     this.timer = setInterval(() => this.tick(), 90);
     this.tick();
   },
@@ -164,9 +213,16 @@ const MUS = {
     // 사냥에 집중하는 순간엔 음악이 한발 물러나요 (준비·낚아채기 40%, 먹기 70%)
     const duck = M && ['notice', 'aim', 'strike', 'swat'].includes(M.state) ? 0.4 : M && M.state === 'eat' ? 0.7 : 1;
     this.duck = duck;
-    AU.musBus.gain.setTargetAtTime(on ? AU.vol('music') * MUS.GAIN * duck : 0, t, on ? (duck < 1 ? 0.15 : 0.6) : 0.12);
+    AU.musBus.gain.setTargetAtTime(on ? AU.vol('music') * MUS.GAIN : 0, t, on ? 0.6 : 0.12);
+    this.trackBus.gain.setTargetAtTime(duck, t, duck < 1 ? 0.15 : 0.6);
     if (!on) { this.next = 0; return; }
     const m = this.want();
+    this.xAmb(c, t, m);
+    if (this.xReady(m)) { // 받은 음악이 있으면 합성 음악은 물러나요
+      if (this.mode) { this.gains[this.mode].gain.setTargetAtTime(0, t, 0.5); this.mode = null; }
+      this.xTrack(c, t, m); return;
+    }
+    if (this.X.cur) this.xStop(t, 1.5);
     if (m !== this.mode) { // 낮↔밤: 2초 크로스페이드, 새 곡은 첫 마디부터
       if (this.mode) this.gains[this.mode].gain.setTargetAtTime(0, t, 0.7);
       this.gains[m].gain.cancelScheduledValues(t); this.gains[m].gain.setValueAtTime(this.gains[m].gain.value, t);
@@ -1925,8 +1981,12 @@ function viewHelp() {
     <div class="row snd-row">${[['ready', '준비 띵-딩'], ['strike', '낚아채기 휙'], ['munch', '냠냠'], ['miss', '놓침']].map(([k, t]) => `<button class="btn small" style="--c:#cfe8ff" data-hear="${k}">${t}</button>`).join('')}</div>
     <div class="row snd-row">${[['day', '음악: 낮'], ['night', '음악: 밤'], ['', '음악: 장면 따라']].map(([k, t]) => `<button class="btn small ${(MUS.forced || '') === k ? 'on' : ''}" style="--c:${(MUS.forced || '') === k ? '#9ae07a' : '#fff2b8'}" data-mus="${k || 'auto'}">${t}</button>`).join('')}</div>
     <div class="row snd-row">${[['auto', '장면: 시간대 따라'], ['day', '낮'], ['night', '밤']].map(([k, t]) => `<button class="btn small" style="--c:${S.dayMode === k ? '#9ae07a' : '#f3e3d0'}" data-daymode="${k}">${t}</button>`).join('')}</div>
-    <p class="sub">음악은 처음 화면을 누른 뒤부터 나와요. 낚아채기·냠냠·놓침: ${[...new Set(['strike', 'munch', 'miss'].map(n => ({ ogg: '받은 소리(OGG)', wav: '받은 소리(WAV)', synth: '게임 안 합성' })[AU.src[n] || 'synth']))].join(' / ')}. 나머지 소리와 음악은 게임 안에서 직접 만들어요.</p>
-    <p class="sub" style="margin-top:12px">글꼴: 갈무리(Galmuri) · SIL Open Font License. 그림과 소리는 모두 게임 안에서 직접 만들어요.</p>`;
+    <p class="sub">음악은 처음 화면을 누른 뒤부터 나와요. 지금 음악: ${MUS.X.cur ? '받은 음악' : MUS.xReady(MUS.want()) ? '받은 음악(곡 사이 쉼)' : '게임 안 합성'}.</p>
+    <h3 class="snd-h">음악·소리 출처</h3>
+    <p class="sub credits">모두 CC0(퍼블릭 도메인)이라 자유롭게 쓸 수 있지만, 고마운 마음으로 적어 둬요.<br>
+      낮 음악 「Champ de tournesol」 Komiku · 밤 음악 「Vaporware」「A New Town」 The Cynic Project<br>
+      숲 환경음 「Forest Ambience」 TinyWorlds · 풀벌레 「Crickets Ambient Noise」 Wolfgang_ (Ted Kerr) — 모두 OpenGameArt.org<br>
+      효과음 일부는 GPT, 픽셀 그림 일부는 Gemini와 함께 만들었어요. 글꼴: 갈무리(Galmuri) · SIL Open Font License.</p>`;
 }
 
 // ---------- 인트로 ----------
