@@ -688,7 +688,7 @@ function drawPrey(B, type, x, y, t, flip, scale = 1) {
 // ---------- 초상화(카드용) 캐시 ----------
 const PORTRAITS = new Map();
 function portrait(sp, opts = {}) {
-  const key = sp.id + (opts.shiny ? '*' : '') + (opts.silhouette ? '?' : '') + (opts.stage ?? 4) + (opts.w || 120);
+  const key = sp.id + ":"+(sp.dye||0)+":" + (opts.shiny ? '*' : '') + (opts.silhouette ? '?' : '') + (opts.stage ?? 4) + (opts.w || 120);
   if (PORTRAITS.has(key)) return PORTRAITS.get(key);
   const W = opts.w || 120, H = opts.h || 90;
   const o = { ox: 150, oy: 170, size: 80, flip: 1, stage: opts.stage ?? 4, t: 0, noAnim: true, shiny: opts.shiny, silhouette: opts.silhouette ? '#2c2438' : null };
