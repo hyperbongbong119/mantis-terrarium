@@ -653,6 +653,15 @@ function drawPrey(B, type, x, y, t, flip, scale = 1) {
       L([3, -0.5], [5, -2.5], '#5a3a2a');
       break;
     }
+    case 'goldmoth': { // 황금 나방 (v3.7)
+      const wv = Math.sin(t * 18);
+      E(0, 0, 3.2, 1.3, 0, '#b07a1a');
+      E(-0.5, -1.5 - wv * 1.5, 3.8, 2.4 + wv, -0.3 - wv * 0.3, '#ffd23a');
+      E(-1, -1.2 - wv * 1.2, 2.1, 1.3, -0.4, '#ffeb8a');
+      C(-0.5, -2 - wv * 1.5, 0.8, '#fff8d8');
+      L([3, -0.5], [5, -2.5], '#8a5a10');
+      break;
+    }
     case 'mealworm': {
       const wig = Math.sin(t * 5);
       for (let i = 0; i < 5; i++) C(-i * 1.5, Math.sin(t * 5 + i) * 0.5, 1.15, i % 2 ? '#d8a050' : '#e8b860');
