@@ -115,6 +115,12 @@ img.px,canvas{image-rendering:pixelated;image-rendering:crisp-edges}
 @keyframes diaryIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.diary li,.diary .dn{animation:none;opacity:1}}
 .modehint{transition:opacity .6s}.modehint.faded{opacity:.0}
+.obscap{position:absolute;left:14px;bottom:12px;color:#fffae8;font-size:13px;padding:3px 8px;border-radius:6px;background:rgba(20,30,24,.55);pointer-events:none;max-width:70%}
+.obscap:empty,.modehint:not(:empty)+.obscap{display:none}
+.stage:has(.diary:not([hidden])) .obscap,.stage:has(.rpbtn:not([hidden])) .obscap,.stage:has(.replay:not([hidden])) .obscap{visibility:hidden}
+.obsnote{list-style:none;margin:6px 0 10px;padding:0;display:grid;gap:4px;font-size:14px;line-height:1.45}
+.obsnote li{background:rgba(255,250,232,.5);border-radius:6px;padding:4px 8px}
+.obsnote li.locked{opacity:.6}.obsnote li.locked span{font-size:12px;margin-left:4px}
 
 /* 먹이 트레이 */
 .tray{display:flex;gap:6px;overflow-x:auto;padding:4px;min-height:78px;background:var(--paper);border:3px solid var(--ink);border-radius:8px;box-shadow:0 4px 0 #0b1610;scroll-snap-type:x mandatory}
@@ -299,6 +305,7 @@ input[type=text]{font:inherit;font-size:18px;padding:8px 10px;border:3px solid v
     <button class="zoombtn" id="zoomBtn" type="button" aria-pressed="true">전체 보기</button>
     <div id="toast" aria-live="polite"></div>
     <div class="modehint" id="modeHint"></div>
+    <div class="obscap" id="obsCap" aria-live="off"></div>
     <button class="rpbtn" id="rpBtn" type="button" hidden>다시보기</button>
     <div class="replay" id="replay" hidden role="dialog" aria-label="사냥 다시보기">
       <div class="rp-top"><b>슬로모션 다시보기</b><span class="rp-speed">1/4 속도</span></div>

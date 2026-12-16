@@ -24,7 +24,7 @@ SPECIES.forEach((sp, i) => { sp.grp = i < 6 ? 'korea' : i < 22 ? 'asia' : i < 40
 let S = null;
 function freshState() {
   return { v: 1, coins: 40, tickets: 0, owned: {}, active: null, theme: 'forest', themes: ['forest'], decor: {}, decorOwned: {},
-    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [], feedMode: 'drop', twHint: 0, volMusic: 0.6, volSfx: 0.8, dayMode: 'auto' };
+    objs: [], missions: [], counters: {}, skins: 0, sound: true, music: true, tut: 0, lastSeen: Date.now(), layT: 0, totalHearts: 0, seenFacts: 0, decorX: {}, photos: [], feedMode: 'drop', twHint: 0, volMusic: 0.6, volSfx: 0.8, dayMode: 'auto', obs: {} };
 }
 function load() {
   try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { const s = JSON.parse(raw); if (s && s.v === 1) return Object.assign(freshState(), s); } } catch (e) { /* 저장소 없음 */ }
@@ -418,7 +418,7 @@ function isNight() { const h = new Date().getHours(); return h >= 20 || h < 6; }
 function sceneNight() { return S && S.dayMode === 'day' ? false : S && S.dayMode === 'night' ? true : isNight(); } // 설정: 시간대 따라/낮/밤
 
 // ---------- 런타임 ----------
-const G = { t: 0, prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60, shake: 0, hitstop: 0, flash: 0, amb: null, ptr: null, ptrT: -9 };
+const G = { t: 0, vis: [], prey: [], fx: [], hearts: [], drops: [], glassDrops: [], mode: null, foodSel: null, spraying: false, sprayPos: null, sprayT: 0, heartT: 0, factT: 60, shake: 0, hitstop: 0, flash: 0, amb: null, ptr: null, ptrT: -9 };
 let M = null; // 사마귀 런타임
 function resetMantis() {
   M = { surf: 1, t: 110, flip: 1, state: 'idle', st: 0, walk: 0, walking: false, strike: 0, hold: 0, groom: 0, drink: 0, display: 0, headTurn: 0, headAng: 0, alertPose: 0, restPose: 0, quietTurn: 0,
@@ -441,6 +441,210 @@ function wakeUp(quiet) {
   AU.sfx('wake'); say('하암~', 1.4);
   fxText(M.head.x + M.flip * 3, M.head.y - mSize() * 0.2 - 6, '!', '#fff2c0');
   setState('groom'); // 깨어나서 얼굴부터 닦아요
+}
+// ---------- v3.10: 혼자서도 볼 만한 테라리움 ----------
+// 아무것도 안 해도: 사마귀가 스스로 여러 행동을 하고, 손님 벌레가 들렀다 가요. 처음 본 행동은 관찰 노트에 적혀요(보상은 작게, 압박 없음).
+const OBS = [
+  ['stretch', '쭈욱~ 기지개', '앞다리를 천천히 뻗었다 접어요. 낫 관절이 굳지 않게 풀어 주는 거예요.'],
+  ['bask', '햇볕 쬐기', '사마귀는 스스로 몸을 데우지 못해요. 따뜻한 햇빛 자리에서 몸을 데워요.'],
+  ['moon', '달 구경', '밤에는 눈이 까맣게 변해서 어두운 곳에서도 더 잘 봐요.'],
+  ['skin', '벗은 허물 구경', '허물에는 다리 털 하나하나까지 그대로 남아 있어요.'],
+  ['startle', '깜짝 놀람', '갑자기 떨어지는 것에 몸을 세우고 놀라요. 어른은 날개를 펼쳐 몸을 크게 보여요.'],
+  ['track', '눈으로 쫓기', '움직이는 것이 보이면 고개만 돌려 계속 따라봐요. 사냥 준비의 첫 단계예요.'],
+  ['ladybug', '무당벌레는 퉤!', '무당벌레는 몸에서 쓴 물이 나와서, 사마귀도 톡 건드려 보고는 안 먹어요.'],
+  ['airswat', '날아가는 나비 휙!', '날아다니는 벌레는 잡기 어려워요. 놓치는 일도 많아요.'],
+  ['ant', '청소부 개미', '개미는 부스러기를 찾아 물어 가요. 사마귀 똥을 치워 주기도 해요!'],
+  ['firefly', '반딧불이 손님', '반딧불이는 배 끝에서 빛을 내요. 사마귀는 반짝이는 빛을 신기한 듯 따라봐요.'],
+  ['dew', '아침 이슬 마시기', '야생 사마귀는 잎에 맺힌 이슬을 마셔요. 분무기 물도 같은 거예요.'],
+];
+const OBS_HINT = { stretch: '가만히 지켜보면…', bask: '낮에 햇빛이 드는 가지에서', moon: '밤에', skin: '탈피한 뒤에', startle: '잎이 떨어질 때', track: '손님 벌레가 오면', ladybug: '무당벌레가 가지로 오면', airswat: '나비나 나방이 앞을 지나가면', ant: '똥을 그대로 두면 누가 와요', firefly: '밤에 반짝이는 손님', dew: '가끔 저절로 맺히는 물방울' };
+const OBS_BY = Object.fromEntries(OBS.map(([id, name, fact]) => [id, { id, name, fact }]));
+function discover(id) {
+  if (!S.obs) S.obs = {};
+  const o = OBS_BY[id]; if (!o) return;
+  S.obs[id] = (S.obs[id] || 0) + 1;
+  if (S.obs[id] > 1) return;
+  const n = Object.keys(S.obs).filter(k => OBS_BY[k]).length;
+  setTimeout(() => toast(`<b>관찰 노트 ${n}/${OBS.length}</b> · 「${o.name}」<br>${o.fact}`, 'big', 5200), 600);
+  addCoins(5, M.head.x, M.head.y - 12);
+  save();
+}
+// 지금 하는 일 (화면 아래 작은 글씨)
+function activityText() {
+  const vis = M.trackV && G.vis.includes(M.trackV) ? VIS_NAME[M.trackV.k] : null;
+  switch (M.state) {
+    case 'idle': return M.sleepy ? '꾸벅꾸벅 조는 중' : vis ? `${j(vis, "을/를")} 눈으로 쫓는 중` : M.restPose > 0.6 ? '다리를 접고 쉬는 중' : '두리번두리번 살피는 중';
+    case 'walk': return '어슬렁어슬렁 산책 중';
+    case 'groom': return '앞다리를 핥아 손질하는 중';
+    case 'trait': return M.trait && TRAITS[M.trait] ? TRAITS[M.trait].ko + ' 중' : '';
+    case 'premolt': return '탈피 준비 중... 건드리지 말아요';
+    case 'stretch': return '쭈욱~ 기지개';
+    case 'look': return '유리 밖을 쳐다보는 중';
+    case 'bask': return M.walking ? '햇볕 자리로 가는 중' : '햇볕 쬐는 중';
+    case 'moon': return '달을 올려다보는 중';
+    case 'inspect': return M.walking ? '벗은 허물 쪽으로 가는 중' : '벗은 허물을 구경하는 중';
+    case 'startle': return '깜짝 놀랐어요!';
+    case 'poke': return '무당벌레를 톡 건드려 보는 중';
+    case 'airswat': return '날아가는 벌레를 휙!';
+    case 'notice': case 'hunt': case 'aim': case 'watch': return '먹이를 노리는 중';
+    case 'strike': return '휙!';
+    case 'eat': return '냠냠 먹는 중';
+    case 'toDrop': return M.dropT && M.dropT.dew ? '이슬 쪽으로 가는 중' : '물방울 쪽으로 가는 중';
+    case 'drink': return '꿀꺽꿀꺽 물 마시는 중';
+    case 'display': return '위협 자세!';
+    case 'molt': return '허물 벗는 중...';
+    case 'lay': return '알집 낳는 중';
+    case 'swat': return '손가락을 휙! (먹이인 줄)';
+  }
+  return '';
+}
+let capT = 0, capTxt = '';
+function obsCaption(dt) {
+  capT -= dt; if (capT > 0) return; capT = 0.3;
+  const el = $('#obsCap'); if (!el) return;
+  const t = !modal.hidden || G.mode === 'arrange' ? '' : activityText(); // 도구 안내가 떠 있으면 CSS로 숨겨요
+  if (t !== capTxt) { capTxt = t; el.textContent = t; }
+}
+// 손님 벌레: 먹이가 아니에요(잡아먹지 않아요). 들렀다가 떠나요
+const VIS_NAME = { ladybug: '무당벌레', ant: '개미', butterfly: '나비', moth: '나방', firefly: '반딧불이' };
+function spawnVisitor(kind) {
+  const nightNow = night;
+  const k = kind || (nightNow ? pick(['moth', 'firefly', 'firefly', 'ant']) : pick(['ladybug', 'ladybug', 'ant', 'butterfly', 'butterfly']));
+  const v = { k, t0: G.t, life: 0, ph: rand(0, 6.28) };
+  if (k === 'ladybug') {
+    const s = M.surf === 1 || Math.random() < 0.7 ? 1 : 0, L = SURF[s].len, fromTop = M.t < L / 2;
+    Object.assign(v, { s, t: fromTop ? L - 3 : 4, dir: fromTop ? -1 : 1, sp: rand(5, 7), pause: 0 });
+  } else if (k === 'ant') {
+    const fromL = Math.random() < 0.5, L = SURF[0].len;
+    Object.assign(v, { s: 0, t: fromL ? 2 : L - 2, dir: fromL ? 1 : -1, sp: rand(10, 13), pause: 0, carry: null, n: 0 });
+    // 두세 마리가 줄지어 와요
+    const extra = Math.random() < 0.6 ? 1 + (Math.random() < 0.4) : 0;
+    for (let i = 1; i <= extra; i++) G.vis.push({ ...v, t: v.t - v.dir * 9 * i, sp: v.sp, ph: rand(0, 6.28), follower: true });
+  } else { // 날아다니는 손님
+    Object.assign(v, { x: Math.random() < 0.5 ? 10 : SW - 10, y: rand(30, 90), wx: 0, wy: 0, wT: 0, land: 0, max: rand(28, 40) });
+  }
+  G.vis.push(v);
+  return v;
+}
+function visPos(v) { if (v.s === undefined) return { x: v.x, y: v.y }; const p = surfPos(v.s, v.t); return { x: p.x, y: p.y - 1 }; }
+function updateVisitors(dt) {
+  if (!G.vis) G.vis = [];
+  G.visT = (G.visT ?? 9) - dt;
+  if (G.visT <= 0 && M.state !== 'molt') { G.visT = rand(18, 36); if (G.vis.filter(v => !v.follower).length < 2) spawnVisitor(); }
+  for (const v of G.vis) {
+    v.life += dt;
+    if (v.fly) { // 날아서 떠나기
+      v.x += v.vx * dt; v.y += v.vy * dt; v.vy -= 6 * dt;
+      if (v.x < -10 || v.x > SW + 10 || v.y < 4) v.dead = true; continue;
+    }
+    if (v.k === 'ladybug') {
+      if (v.pause > 0) { v.pause -= dt; continue; }
+      if (Math.random() < dt * 0.15) v.pause = rand(1, 3);
+      v.t += v.dir * v.sp * dt;
+      const p = visPos(v);
+      if (v.t < 0 || v.t > SURF[v.s].len || v.life > 70) { // 끝까지 가면 날개를 펴고 날아가요
+        Object.assign(v, { fly: 1, x: p.x, y: p.y, vx: v.dir * rand(14, 22), vy: -rand(14, 22) }); delete v.s;
+      } else if (M.state !== 'idle' && M.state !== 'poke' && Math.hypot(p.x - M.body.x, p.y - M.body.y) < 9) {
+        Object.assign(v, { fly: 1, x: p.x, y: p.y, vx: v.dir * 18, vy: -20 }); delete v.s; // 사마귀가 다가오면 피해요
+      }
+    } else if (v.k === 'ant') {
+      if (v.pause > 0) { v.pause -= dt; continue; }
+      v.t += v.dir * v.sp * dt;
+      const p = visPos(v);
+      if (!v.carry && !v.follower) { // 똥(부스러기)을 찾으면 물고 가요
+        const f = S.objs.find(o => o.k === 'frass' && Math.abs(o.x - p.x) < 2);
+        if (f) { S.objs.splice(S.objs.indexOf(f), 1); v.carry = '#4a3424'; v.pause = 1.2; rec().clean = clamp(rec().clean + 4, 0, 100); hudDots(); if (Math.hypot(p.x - M.head.x, p.y - M.head.y) < 160) discover('ant'); }
+      }
+      if (v.t < -4 || v.t > SURF[0].len + 4) v.dead = true;
+    } else { // 나비·나방·반딧불이
+      if (v.land > 0) { v.land -= dt; if (v.land <= 0) v.wT = 0; continue; }
+      v.wT -= dt;
+      const leaving = v.life > v.max;
+      if (v.wT <= 0) {
+        v.wT = rand(2.5, 5);
+        if (leaving) { v.wx = v.x < SW / 2 ? -20 : SW + 20; v.wy = rand(20, 60); }
+        else if (Math.random() < (v.k === 'firefly' ? 0.6 : 0.4)) { v.wx = M.head.x + M.flip * rand(8, 26); v.wy = M.head.y + rand(-18, 6); } // 사마귀 앞을 지나가요
+        else if (v.k !== 'firefly' && Math.random() < 0.3) { const t = rand(30, SURF[1].len - 20), q = surfPos(1, t); v.wx = q.x; v.wy = q.y - 3; v.toLand = true; }
+        else { v.wx = rand(30, SW - 30); v.wy = rand(28, 170); v.toLand = false; }
+      }
+      const dx = v.wx - v.x, dy = v.wy - v.y, d = Math.hypot(dx, dy) || 1, sp = v.k === 'firefly' ? 9 : 22;
+      v.x += (dx / d * sp + Math.sin(G.t * 3 + v.ph) * 8) * dt; v.y += (dy / d * sp + Math.sin(G.t * 7 + v.ph) * 10) * dt;
+      if (v.toLand && d < 3) { v.land = rand(3, 6); v.toLand = false; v.y = v.wy; }
+      if (leaving && (v.x < -8 || v.x > SW + 8)) v.dead = true;
+      v.x = clamp(v.x, -12, SW + 12); v.y = clamp(v.y, 18, 186);
+    }
+  }
+  G.vis = G.vis.filter(v => !v.dead);
+}
+function nearVisitor() {
+  let best = null, bd = 110;
+  for (const v of G.vis) { if (v.fly) continue; const p = visPos(v), d = Math.hypot(p.x - M.head.x, p.y - M.head.y); if (d < bd) { bd = d; best = v; } }
+  return best;
+}
+function visFlee(v, dir) { const p = visPos(v); Object.assign(v, { fly: 1, x: p.x, y: p.y, vx: dir * rand(26, 40), vy: -rand(26, 40) }); delete v.s; v.land = 0; }
+function drawVisitors() {
+  for (const v of G.vis) {
+    if (v.k === 'firefly') continue; // 빛은 밤 처리 뒤에 그려요 (drawVisitorGlow)
+    const p = visPos(v), x = Math.round(p.x), y = Math.round(p.y) + (v.k === 'ant' ? 2 : 0), fl = v.k === 'butterfly' || v.k === 'moth';
+    // 작은 손님도 휴대폰에서 보이게 옅은 빛 (먹이와 같은 방식, 개미는 빼고)
+    ctx.fillStyle = night ? 'rgba(220,230,255,0.16)' : 'rgba(255,255,235,0.22)';
+    if (fl) { ctx.fillRect(x - 6, y - 5, 13, 7); ctx.fillRect(x - 4, y - 7, 9, 11); } else if (v.k === 'ladybug') { ctx.fillRect(x - 4, y - 5, 9, 5); ctx.fillRect(x - 3, y - 6, 7, 7); }
+    if (v.k === 'ladybug') {
+      if (v.fly) { const o = Math.floor(G.t * 20) % 2; ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillRect(x - 4, y - 4 - o, 3, 1); ctx.fillRect(x + 2, y - 4 - o, 3, 1); }
+      const hx = v.dir > 0 || (v.vx || 0) > 0 ? 3 : -4;
+      ctx.fillStyle = '#1a1210'; ctx.fillRect(x - 3, y - 1, 7, 1); ctx.fillRect(x + hx, y - 3, 2, 2);
+      ctx.fillStyle = '#e8321e'; ctx.fillRect(x - 3, y - 3, 6, 2); ctx.fillRect(x - 2, y - 4, 4, 1);
+      ctx.fillStyle = '#1a1210'; ctx.fillRect(x - 2, y - 3, 1, 1); ctx.fillRect(x + 1, y - 2, 1, 1); ctx.fillRect(x, y - 4, 1, 2);
+      ctx.fillStyle = '#ffc0b0'; ctx.fillRect(x - 2, y - 4, 1, 1);
+    } else if (v.k === 'ant') { // 옆모습: 배-허리-가슴-머리, 다리 세 쌍이 번갈아
+      const leg = Math.floor(G.t * 12 + v.ph) % 2, d = v.dir, X = k => x + k * d - (d < 0 ? 1 : 0);
+      ctx.fillStyle = '#140a06';
+      ctx.fillRect(X(-4), y - 3, 3, 2); ctx.fillRect(X(-1), y - 3, 1, 1); ctx.fillRect(X(0), y - 3, 2, 1); ctx.fillRect(X(2), y - 4, 2, 2); ctx.fillRect(X(4), y - 5, 1, 1);
+      for (const k of [-2, 0, 2]) ctx.fillRect(X(k + ((k / 2 + leg) % 2 ? 1 : 0)), y - 1, 1, 1);
+      ctx.fillStyle = '#5a3a2a'; ctx.fillRect(X(-3), y - 3, 1, 1);
+      if (v.carry) { ctx.fillStyle = v.carry; ctx.fillRect(X(4), y - 6, 3, 2); ctx.fillStyle = '#6a4a34'; ctx.fillRect(X(4), y - 6, 1, 1); }
+    } else {
+      const open = v.land > 0 ? Math.sin(G.t * 2 + v.ph) > -0.2 : Math.floor(G.t * (v.k === 'moth' ? 14 : 9) + v.ph) % 2;
+      const c1 = v.k === 'moth' ? '#e0d4b8' : ['#ffcf30', '#8ccfff', '#ffffff'][Math.floor(v.ph) % 3], c2 = v.k === 'moth' ? '#9a8a6c' : '#2a2018', c3 = v.k === 'moth' ? '#c4b496' : ['#ff9a30', '#3a8ad8', '#ffb0d0'][Math.floor(v.ph) % 3];
+      ctx.fillStyle = c2; ctx.fillRect(x, y - 4, 1, 5); ctx.fillRect(x - 1, y - 6, 1, 2); ctx.fillRect(x + 1, y - 6, 1, 2);
+      if (open) {
+        ctx.fillStyle = c1; ctx.fillRect(x - 4, y - 5, 4, 3); ctx.fillRect(x + 1, y - 5, 4, 3); ctx.fillRect(x - 3, y - 2, 3, 2); ctx.fillRect(x + 1, y - 2, 3, 2);
+        ctx.fillStyle = c3; ctx.fillRect(x - 4, y - 5, 1, 1); ctx.fillRect(x + 4, y - 5, 1, 1); ctx.fillRect(x - 2, y - 4, 1, 1); ctx.fillRect(x + 2, y - 4, 1, 1);
+      } else { ctx.fillStyle = c1; ctx.fillRect(x - 2, y - 7, 2, 4); ctx.fillRect(x + 1, y - 7, 2, 4); ctx.fillStyle = c3; ctx.fillRect(x - 2, y - 7, 1, 1); ctx.fillRect(x + 2, y - 7, 1, 1); }
+    }
+  }
+}
+function drawVisitorGlow() {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const v of G.vis) {
+    if (v.k !== 'firefly') continue;
+    const b = 0.35 + 0.65 * Math.max(0, Math.sin(G.t * 2.4 + v.ph)), x = Math.round(v.x), y = Math.round(v.y);
+    ctx.fillStyle = `rgba(200,255,110,${b * 0.16})`; ctx.fillRect(x - 4, y - 2, 9, 5); ctx.fillRect(x - 2, y - 4, 5, 9);
+    ctx.fillStyle = `rgba(220,255,130,${b * 0.45})`; ctx.fillRect(x - 1, y - 1, 3, 3);
+    ctx.fillStyle = `rgba(255,255,210,${b})`; ctx.fillRect(x, y, 1, 1);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+// 아침 이슬: 가끔 저절로 맺혀요 (사마귀가 알아서 마셔요 → 물 주기 압박이 줄어요)
+function updateDew(dt) {
+  G.dewT = (G.dewT ?? 40) - dt;
+  if (G.dewT > 0) return;
+  G.dewT = rand(70, 130);
+  if (G.drops.length >= 3 || (S.goals != null && S.goals < GOALS.length)) return; // 첫날 목표(분무기 물 주기) 중엔 쉬어요
+  const s = Math.random() < 0.7 ? 1 : 0, t = rand(20, SURF[s].len - 20);
+  G.drops.push({ s, t, size: 0.7, life: 70, dew: true });
+  const p = surfPos(s, t); fxRipple(p.x, p.y, 4, '#e8f8ff');
+}
+// 조용한 시간에 고르는 행동 (같은 것만 반복하지 않게)
+function quietPick(onFloor) {
+  const r = rec(), opts = [['groom', 2], ['stretch', 1.4], ['walk', 2.6]];
+  if (!night && !onFloor) opts.push(['bask', 1.4]);
+  if (night) opts.push(['moon', 1.6]);
+  if (S.objs.some(o => o.k === 'skin')) opts.push(['inspect', 0.8]);
+  const pool = opts.filter(o => o[0] !== M.lastQuiet);
+  let w = pool.reduce((a, o) => a + o[1], 0) * Math.random();
+  for (const [s, k] of pool) { w -= k; if (w <= 0) { M.lastQuiet = s; return s; } }
+  return 'walk';
 }
 function mSize() { return Math.max(22, adultPx(spec()) * STAGES[rec().stage].scale); }
 function mPos() { return surfPos(M.surf, M.t); }
@@ -668,7 +872,7 @@ function updatePrey(dt) {
 // 가끔 뚜껑 틈으로 날아 들어와요. 30초 안에 잡으면 큰 보상. 톡 건드리면 사마귀 쪽으로 날아가요
 PREY_BY_ID.goldmoth = { id: 'goldmoth', ko: '황금 나방', price: 0, full: 18, xp: 12, reward: 60, move: 'gold', count: 1, minStage: 0, desc: '아주 가끔 나타나는 반짝이는 나방' };
 function spawnGold() {
-  if (rec().full >= fullCap() || M.restT>0 || G.tw || G.mode==='arrange' || !['idle','walk','groom','trait','look'].includes(M.state) || S.tut < 2 || (S.goals != null && S.goals < 2) || !modal.hidden || ['molt', 'premolt', 'lay'].includes(M.state) || M.sleepy || G.prey.some(q => q.gold) || G.prey.length >= 7 || RP.playing) { G.goldT = 20; return; }
+  if (rec().full >= fullCap() || M.restT>0 || G.tw || G.mode==='arrange' || !['idle','walk','groom','trait','look','stretch','bask','moon','inspect'].includes(M.state) || S.tut < 2 || (S.goals != null && S.goals < 2) || !modal.hidden || ['molt', 'premolt', 'lay'].includes(M.state) || M.sleepy || G.prey.some(q => q.gold) || G.prey.length >= 7 || RP.playing) { G.goldT = 20; return; }
   G.prey.push({ type: 'goldmoth', gold: true, x: clamp(M.head.x+M.flip*48, 28, SW-28), y: Math.max(28,M.head.y-52), dive: 0, vx: rand(-10, 10), vy: 28, move: 'gold', t: 0, age: 0, flip: 1, onFloor: false, jumpT: 0, lure: 0, wx: 0, wy: 0, rest: 0, life: 30 });
   S.goldSeen = (S.goldSeen || 0) + 1; AU.sfx('gold');
   toast(S.goldSeen === 1 ? '<b>반짝이는 나방</b>이 날아들었어요! 30초 안에 잡으면 큰 보상이에요. 나방을 <b>톡</b> 건드리면 사마귀 쪽으로 날아가요' : '<b>황금 나방</b>이 나타났어요! 30초 안에!', 'big', 4400);
@@ -929,6 +1133,12 @@ function linedUp(p, extra = 0) {
   return (dx * M.flip >= -3) && Math.hypot(dx, dy) < reachPx() + extra + (p.first && S.tut < 2 ? 4 : 0);
 }
 function setState(s) { M.state = s; M.st = 0; }
+function startQuiet(q) {
+  M.arrived = 0;
+  if (q === 'bask') { const L = SURF[1].len, spots = (S.theme === 'forest' || !LIGHT.forestOnly) ? [0.197, 0.471, 0.745].map(k => k * L) : [clamp(M.surf === 1 ? M.t : L * 0.6, 20, L - 20)]; M.goalT = spots.reduce((a, b) => Math.abs(b - M.t) < Math.abs(a - M.t) ? b : a); }
+  if (q === 'inspect') { const sk = S.objs.filter(o => o.k === 'skin'); M.inspO = pick(sk); }
+  setState(q);
+}
 function startTrait() {
   const sp = spec(), k = traitOf(sp), T = TRAITS[k];
   M.trait = k; M.traitDone = false; M.dashGoal = null; setState('trait');
@@ -961,6 +1171,9 @@ function updateMantis(dt) {
       const ptr = gazePtr();
       if (M.sleepy) { M.sleepT -= dt; M.wanderT = Math.max(M.wanderT, 2); M.st = Math.max(M.st, 5); if (M.sleepT <= 0 || (ptr && !G.mode && Math.hypot(ptr.x - M.head.x, ptr.y - M.head.y) < 60)) { wakeUp(); break; } }
       if (ptr && !M.sleepy && M.restT <= 0 && !G.mode) M.st = Math.min(M.st, 1.0); // 빈손으로 움직이면 고개를 들어요. 먹이를 든 손은 쉬는 사마귀를 깨우지 않아요(기다릴지 판단할 여지)
+      const vis = !ptr && !M.sleepy && M.restT <= 0 && (!G.mode || G.mode === 'food') ? nearVisitor() : null; // 손님 벌레가 지나가면 고개를 들고 따라봐요
+      if (vis) M.st = Math.min(M.st, 1.0);
+      if (vis !== M.trackV) { M.trackV = vis; M.trackT = 0; }
       const scanning = !M.sleepy && M.restT <= 0 && (onFloor || M.st < (atHome ? 3.4 : 2.1) / pers().rest);
       wantAlert = scanning ? (atHome ? 1 : 0.85) : 0; wantRest = scanning ? 0 : 1;
       const sweep = atHome ? 0.34 : 0.20;
@@ -975,6 +1188,17 @@ function updateMantis(dt) {
         if (M.behindT > 0.7) { M.flip = -M.flip; M.behindT = 0; }
         // 앞다리 닿는 곳에서 손가락을 꼬물거리면 장난으로 낚아채요 (도구를 들지 않았을 때만)
         if (!G.mode && M.wiggle > 3 && M.swatCd <= 0 && (ptr.x - M.head.x) * M.flip > -2 && Math.hypot(ptr.x - M.head.x, ptr.y - M.head.y) < reachPx() + 12) { M.swatCd = 9 * pers().swat; setState('swat'); break; }
+      } else if (vis && scanning) {
+        const vp = visPos(vis); lookAt(vp.x, vp.y, dt); wantAlert = 1;
+        M.wanderT = Math.max(M.wanderT, 1.5); M.trackT += dt;
+        if (M.trackT > 2) discover(vis.k === 'firefly' ? 'firefly' : 'track');
+        M.behindT = (vp.x - M.head.x) * M.flip < -8 ? M.behindT + dt : 0;
+        if (M.behindT > 1.0) { M.flip = -M.flip; M.behindT = 0; }
+        const front = (vp.x - M.head.x) * M.flip > -2, dv = Math.hypot(vp.x - M.head.x, vp.y - M.head.y);
+        if (front && dv < reachPx() + 6 && M.trackT > 0.8) {
+          if (vis.k === 'ladybug') { M.visT = vis; vis.pause = 9; setState('poke'); break; }
+          if ((vis.k === 'butterfly' || vis.k === 'moth') && M.swatCd <= 0) { M.visT = vis; M.swatCd = 12; setState('airswat'); break; }
+        }
       } else M.headAng = ease(M.headAng, scanning ? (RM ? -0.32 : -0.30 + Math.sin(M.st * (atHome ? 1.7 : 3.0)) * sweep) : 0.52, 4);
       M.wanderT -= dt;
       if (!scanning && M.restPose > 0.92 && !RM) { M.zT = (M.zT || 0) - dt; if (M.zT <= 0) { M.zT = 2.4; G.fx.push({ k: 'text', x: M.head.x + M.flip * 3, y: M.head.y - 5, vy: -7, life: 1.3, text: 'z', color: '#eef6ff' }); } } else M.zT = 0.9;
@@ -1001,9 +1225,12 @@ function updateMantis(dt) {
       M.persT -= dt;
       if (M.persT <= 0) { M.persT = rand(45, 80); if (r.persKnown && !M.say && !M.sleepy) say(pick(pers().lines), 1.6); }
       if (M.wanderT <= 0) {
-        M.wanderT = rand(5.8, 8.2) * pers().wander;
+        M.wanderT = rand(4.6, 7.2) * pers().wander;
         M.quietTurn++;
-        if (M.quietTurn % 3 === 0) { setState('groom'); break; }
+        if (M.quietTurn % 2 === 0 || M.quietTurn % 3 === 0) { // 조용한 시간: 여러 행동 중 하나 (산책도 그중 하나)
+          const q = quietPick(onFloor);
+          if (q !== 'walk') { startQuiet(q); break; }
+        }
         if (onFloor) M.wanderT = rand(2.6, 4); // 바닥은 오래 머물지 않아요
         if (!atHome && (onFloor || M.quietTurn % 2 === 1)) M.goal = { s: home.s, t: home.t }; // 단골 자리로 돌아가기
         else { // 단골 자리 근처를 잠깐 산책했다가 돌아와요
@@ -1155,7 +1382,8 @@ function updateMantis(dt) {
       if (d) d.size = Math.max(0, d.size - dt * 0.5);
       if (M.st > 1.8) {
         if (d) G.drops.splice(G.drops.indexOf(d), 1);
-        r.hyd = clamp(r.hyd + 24, 0, 100); r.joy = clamp(r.joy + 8, 0, 40); r.xp += 1;
+        r.hyd = clamp(r.hyd + (d && d.dew ? 14 : 24), 0, 100); r.joy = clamp(r.joy + 8, 0, 40); r.xp += 1;
+        if (d && d.dew) discover('dew');
         spawnHearts(1, Math.round(2 * coinMult()), M.head.x, M.head.y);
         bond('drink',4,18);mission('drink', 1); say('꿀꺽!', 1); if(S.goals===2 && G.mode==='spray'){G.spraying=false;setMode('spray');} goal('water'); hud();
         setState('idle');
@@ -1174,6 +1402,67 @@ function updateMantis(dt) {
         if (!S.swatHint) { S.swatHint = 1; setTimeout(() => toast('사마귀는 <b>움직이는 것</b>에 반응해요. 손가락을 천천히 움직여 보세요', 'tip', 3600), 700); }
         setState('groom');
       }
+      break;
+    }
+    case 'stretch': { // 기지개: 앞다리를 천천히 뻗었다 접어요
+      M.walking = false; wantAlert = 0.6;
+      const k = Math.sin(Math.PI * clamp(M.st / 2.6, 0, 1));
+      M.strike = RM ? 0 : 0.75 * k; M.headAng = ease(M.headAng, -0.25, 4);
+      if (M.st > 1.3) discover('stretch');
+      if (M.st > 2.6) { M.strike = 0; setState('idle'); }
+      break;
+    }
+    case 'bask': { // 햇볕 자리로 가서 몸 데우기
+      if (!M.walking && M.st > 0.1 && M.arrived) {
+        wantRest = 1; M.headAng = ease(M.headAng, 0.3, 3);
+        if (!RM && Math.random() < dt * 3) G.fx.push({ k: 'spark', x: M.body.x + rand(-mSize() * 0.4, mSize() * 0.4), y: M.body.y - rand(2, 10), vx: 0, vy: -5, life: 0.7, c: '#ffe8a0' });
+        if (M.st - M.arrived > 2) discover('bask');
+        if (M.st - M.arrived > 8) setState('idle');
+      } else if (stepMove(1, M.goalT, dt, 0.8)) { M.arrived = M.st; M.walking = false; }
+      if (M.st > 30) setState('idle');
+      break;
+    }
+    case 'moon': // 밤: 달을 올려다봐요
+      M.walking = false; wantAlert = 0.7; M.headAng = ease(M.headAng, -0.7, 2.5);
+      if (M.st > 1.5) discover('moon');
+      if (M.st > 5) setState('idle');
+      break;
+    case 'inspect': { // 벗은 허물 구경
+      const o = M.inspO;
+      if (!o || !S.objs.includes(o)) { setState('idle'); break; }
+      const gt = clamp(o.t - mSize() * 0.6 * (o.t >= M.t ? 1 : -1), 0, SURF[o.s].len);
+      if (!M.arrived) { if (stepMove(o.s, gt, dt)) { M.arrived = M.st; M.flip = o.t >= M.t ? 1 : -1; say(pick(['내 옛날 옷이다!', '이게 나였어?', '작다...']), 1.8); } }
+      else { M.walking = false; const op = surfPos(o.s, o.t); lookAt(op.x, op.y - 3, dt); if (M.st - M.arrived > 1.5) discover('skin'); if (M.st - M.arrived > 4) setState('idle'); }
+      if (M.st > 30) setState('idle');
+      break;
+    }
+    case 'startle': { // 떨어지는 것에 깜짝
+      M.walking = false; wantAlert = 1; wantRest = 0;
+      if (rec().stage === 4) wantDisp = M.st < 1.4 ? 1 : 0;
+      M.sway = RM ? 0 : (M.st < 0.4 ? Math.sin(M.st * 60) * 0.7 : 0);
+      if (M.st > 0.6) discover('startle');
+      if (M.st > 2) { M.sway = 0; setState('idle'); }
+      break;
+    }
+    case 'poke': { // 무당벌레를 톡… 퉤!
+      const v = M.visT; M.walking = false; wantAlert = 1;
+      if (v && G.vis.includes(v)) { const vp = visPos(v); lookAt(vp.x, vp.y, dt); }
+      M.strike = M.st < 0.6 ? ease(M.strike, -0.2, 6) : M.st < 0.9 ? ease(M.strike, 0.45, 10) : ease(M.strike, 0, 4);
+      if (M.st > 0.8 && !M.poked) {
+        M.poked = true;
+        if (v && G.vis.includes(v)) { visFlee(v, M.flip); fxText(M.claw.x, M.claw.y - 4, '톡', '#ffd0c0'); }
+        say(pick(['퉤! 맛없어', '으, 써!', '너는 안 먹을래']), 1.6); discover('ladybug');
+      }
+      if (M.st > 1.8) { M.poked = false; M.strike = 0; setState('groom'); }
+      break;
+    }
+    case 'airswat': { // 날아가는 벌레를 휙! (거의 놓쳐요)
+      const v = M.visT; M.walking = false; wantAlert = 1; wantRest = 0.3;
+      if (v && G.vis.includes(v)) { const vp = visPos(v); lookAt(vp.x, vp.y, dt); }
+      const st = M.st;
+      M.strike = st < 0.3 ? ease(M.strike, -0.32, 7) : st < 0.35 ? -0.32 + 1.32 * (st - 0.3) / 0.05 : st < 0.47 ? 1 : Math.max(0, 1 - (st - 0.47) / 0.22);
+      if (st >= 0.31 && !M.swatted) { M.swatted = true; AU.sfx('swat'); fxSnap(M.claw.x, M.claw.y, M.flip); if (v && G.vis.includes(v)) visFlee(v, M.flip); }
+      if (st > 0.9) { M.swatted = false; M.strike = 0; say(pick(['놓쳤다!', '휙~ 아깝다', '다음엔 꼭!']), 1.4); discover('airswat'); setState('idle'); }
       break;
     }
     case 'look':
@@ -1285,7 +1574,11 @@ function updateMantis(dt) {
   M.alertPose = ease(M.alertPose, wantAlert, 9);
   M.restPose = ease(M.restPose, wantRest, 8);
   M.headTurn = wantTurn;
-  if (M.state !== 'strike' && M.state !== 'watch' && M.state !== 'aim' && M.state !== 'swat' && M.state !== 'trait') M.strike = ease(M.strike, 0, 12);
+  if (!['strike', 'watch', 'aim', 'swat', 'trait', 'stretch', 'poke', 'airswat'].includes(M.state)) M.strike = ease(M.strike, 0, 12);
+  // 떨어지는 잎이 머리 가까이 지나가면 깜짝 (가끔)
+  if (['idle', 'groom', 'moon', 'bask'].includes(M.state) && !M.sleepy && G.t - (M.startleAt || -99) > 40) {
+    for (const l of ambient().leaves) if (!l.land && !l.seen && Math.hypot(l.x - M.head.x, l.y - M.head.y) < 14) { l.seen = true; M.startleAt = G.t; if (Math.random() < 0.7) { say('깜짝!', 1.2); if (!RM) fxBang(M.head.x, M.head.y - mSize() * 0.2 - 8); setState('startle'); } break; }
+  }
   if (M.state !== 'trait') { M.sway *= 0.85; M.tilt *= 0.85; }
 }
 
@@ -1481,6 +1774,7 @@ function update(dt) {
   // 밤
   if (Math.floor(G.t) % 30 === 0 && Math.floor(G.t - dt) % 30 !== 0) night = sceneNight();
   updateAmbient(dt);
+  updateVisitors(dt); updateDew(dt); obsCaption(dt);
   saveT += dt; if (saveT > 5) { saveT = 0; save(); }
   hudBars(md);
 }
@@ -1500,6 +1794,7 @@ function useHand() {
 function handFrame() {
   if (M.state==='trait') return M.trait==='survey'?4:Math.sin(M.st*4)>0?1:0;
   if (M.state === 'display' && M.display > 0.3) return 9;
+  if (['stretch', 'poke', 'airswat'].includes(M.state)) return M.strike < -0.05 ? 4 : M.strike > 0.5 ? 5 : M.strike > 0.1 ? 6 : 0;
   if (M.state === 'strike') return M.strike < -0.05 ? 4 : M.strike > 0.6 ? 5 : M.strike > 0.05 ? 6 : 4;
   if (M.hold > 0.5) return Math.floor(G.t * 3) % 2 ? 7 : 8;
   if (M.groom > 0.5) return 7;
@@ -1806,6 +2101,7 @@ function render() {
   for (const p of G.prey) if (p.gold) { const a = 0.32 + Math.sin(G.t * 6) * 0.1, gr = ctx.createRadialGradient(p.x, p.y - 1, 1, p.x, p.y - 1, 18); gr.addColorStop(0, `rgba(255,230,120,${a})`); gr.addColorStop(1, 'rgba(255,200,60,0)'); ctx.fillStyle = gr; ctx.fillRect(p.x - 18, p.y - 19, 36, 36); }
   if (!(FLY.move && FLY.move.s >= 5)) for (const p of G.prey) { if (p.move === 'held' || p.buried > 0 || p.gold) continue; ctx.fillStyle = night ? 'rgba(220,230,255,0.28)' : 'rgba(255,255,235,0.42)'; ctx.fillRect(Math.round(p.x) - 3, Math.round(p.y) - 4, 7, 6); ctx.fillRect(Math.round(p.x) - 2, Math.round(p.y) - 5, 5, 8); }
   ctx.drawImage(dynCv, 0, 0);
+  drawVisitors();
 
   // 이펙트
   for (const f of G.fx) {
@@ -1847,6 +2143,7 @@ function render() {
     ctx.globalCompositeOperation = 'source-over';
     drawFireflies();
   }
+  drawVisitorGlow();
   if (S.decor.lights) {
     ctx.globalCompositeOperation = night ? 'lighter' : 'source-over';
     for (let i = 0; i < 16; i++) { const x = 18 + i * 22, y = 15 + Math.sin(i * 1.3) * 2 + 2; const on = Math.sin(G.t * 2.5 + i * 1.1) > -0.3; ctx.fillStyle = '#3a3430'; ctx.fillRect(x - 11, y - 1, 22, 1); ctx.fillStyle = on ? ['#ffe070', '#ff9ad0', '#9ae0ff'][i % 3] : '#7a7060'; ctx.fillRect(x - 1, y, 3, 3); if (on && night) { ctx.fillStyle = 'rgba(255,230,140,0.15)'; ctx.fillRect(x - 3, y - 2, 7, 7); } }
@@ -2343,6 +2640,9 @@ function viewHelp() {
     <p class="sub">사냥과 탈피를 지켜보면 성격이 드러나요. 가끔 도구를 내려놓고 기다려 보세요. 처음 본 행동은 도감에 남고 동전 10개를 받아요.</p>
     <p class="sub">황금 나방을 톡 눌러 사마귀 앞으로 유인해 보세요. 30초 안에 잡아 먹으면 동전 30개와 하트를 받아요. 지금까지 잡은 황금 나방: <b>${S.goldCaught||0}마리</b>.</p>
     <p class="sub">사냥 직후에 다시보기를 눌러 잡는 순간을 사진으로 남겨요. 자리를 비웠다 돌아오면 내 사마귀 정보에서 귀환 사진과 일기도 볼 수 있어요.</p>
+    <h3 class="snd-h">혼자서 하는 행동 ${OBS.filter(o => S.obs && S.obs[o[0]]).length}/${OBS.length}</h3>
+    <p class="sub">아무것도 안 하고 지켜보기만 해도 돼요. 사마귀가 스스로 하는 행동이나 손님 벌레와의 일을 처음 보면 여기에 적혀요.</p>
+    <ul class="obsnote">${OBS.map(([id, name, fact]) => S.obs && S.obs[id] ? `<li><b>${name}</b> — ${fact}</li>` : `<li class="locked">??? <span>${OBS_HINT[id]}</span></li>`).join('')}</ul>
     <h3 class="snd-h">소리 듣기</h3>
     <div class="snd">
       <label>음악 <input type="range" id="volMusic" min="0" max="100" value="${Math.round(AU.vol('music') * 100)}" aria-label="음악 크기"></label>
@@ -2622,7 +2922,7 @@ function lifeUI(){
 function available38(){
   if(RP.playing||!modal.hidden||G.tw||G.drag||G.spraying)return false;
   if(M.sleepy)wakeUp();
-  if(!['walk','idle','look','trait','groom'].includes(M.state)||G.prey.some(p=>p.gold)||M.restT>0){toast('지금은 바빠요. 잠시 뒤 다시 불러 주세요.');return false;}
+  if(!['walk','idle','look','trait','groom','stretch','bask','moon','inspect'].includes(M.state)||G.prey.some(p=>p.gold)||M.restT>0){toast('지금은 바빠요. 잠시 뒤 다시 불러 주세요.');return false;}
   if(G.mode)setMode(G.mode);AU.init();return true;
 }
 function viewHand(){
@@ -2698,7 +2998,7 @@ function tickGarden(dt){
       if(life.bugX<=14||life.bugX>=370)life.bugDir*=-1;
       if(food&&Math.abs(dist)<3){S.objs.splice(S.objs.indexOf(food),1);g.cleaned++;g.soil=55;rec().clean=Math.min(100,rec().clean+6);fxText(life.bugX,183,'흙이 비옥해졌어요','#fff6b0');hudDots();save();}
     }
-    const quiet=['walk','idle','groom','look','trait'].includes(M.state)&&!M.sleepy&&!G.tw&&!G.prey.some(p=>p.gold)&&G.mode!=='arrange'&&(S.tut>=2||g.plants.some(p=>p.growth>0));
+    const quiet=['walk','idle','groom','look','trait','stretch','bask','moon','inspect'].includes(M.state)&&!M.sleepy&&!G.tw&&!G.prey.some(p=>p.gold)&&G.mode!=='arrange'&&(S.tut>=2||g.plants.some(p=>p.growth>0));
     if(quiet||life.visitor&&M.state==='eat'){if(life.visitor){if((life.visitor.ttl-=dt)<=0){life.visitor=null;life.paintAt=0;}}else if((g.next-=dt)<=0)visit38();}
   }
   lifeUI();
@@ -2756,7 +3056,7 @@ function grow39(){const now=Date.now(),n=Math.min(20,Math.floor((now-S.clock39)/
  for(const r of all39()){if(r===rec()||r.stage===4)continue;for(let k=0;k<n;k++){if(r.full<15||r.hyd<15)break;r.full-=2;r.hyd-=2;if(r.stage<4){r.xp+=4;if(r.xp>=STAGES[r.stage].need){r.stage++;r.xp=0;if(r.stage===4)break}}}}}
 function room39(id,other){grow39();const old=rec(),keys=['theme','decor','decorX','objs','garden','layT'];old.room=Object.fromEntries(keys.map(k=>[k,S[k]]));old.room.visit=life.visitor;
  if(other){const i=S.kin39.indexOf(other);if(i>=0){S.kin39[i]=S.owned[id];S.owned[id]=other}}
- const next=S.owned[id],room=next.room||{theme:'forest',decor:{},decorX:{},objs:[],garden:null,layT:0};for(const k of keys)S[k]=room[k];delete next.room;life.visitor=room.visit||null;life.bugTo=null;G.fx=[];G.drops=[];G.glassDrops=[];G.frassQ=[];G.amb=null;G.mode=null;G.foodSel=null;}
+ const next=S.owned[id],room=next.room||{theme:'forest',decor:{},decorX:{},objs:[],garden:null,layT:0};for(const k of keys)S[k]=room[k];delete next.room;life.visitor=room.visit||null;life.bugTo=null;G.fx=[];G.drops=[];G.vis=[];G.glassDrops=[];G.frassQ=[];G.amb=null;G.mode=null;G.foodSel=null;}
 const tabs39=tab=>`<div class="tabs t39">${[['home','사육장'],['breed','번식실'],['map','탐험 지도']].map(([k,t])=>`<button data-go39="${k}" class="${tab===k?'on':''}">${t}</button>`).join('')}</div>`;
 const face39=r=>portrait(shade39(SPECIES_BY_ID[r.sid],r),{stage:r.stage,shiny:r.shiny&&r.showShiny});
 const find39=id=>all39().find(r=>r.uid===+id);
@@ -2870,7 +3170,7 @@ function startGame(isNew) {
   new MutationObserver(() => { const t = mh.textContent; if (t === lastHint) return; lastHint = t; mh.classList.remove('faded'); clearTimeout(hintT); hintT = setTimeout(() => mh.classList.add('faded'), 3200); }).observe(mh, { childList: true, characterData: true, subtree: true });
 }
 $('#zoomBtn').addEventListener('click', () => { AU.init(); AU.sfx('click'); if(life.wide>G.t){life.wide=0;S.camZoom='auto';}else S.camZoom = S.camZoom === 'off' ? 'auto' : 'off'; zoomBtnSync(); save(); });
-window.__dbg = { G, CAM, RP,  get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand(), AU, MUS, FLY };
+window.__dbg = { G, CAM, RP,  get M() { return M; }, get S() { return S; }, setNight: v => { night = v; }, activate, handFrame: () => handFrame(), useHand: () => useHand(), AU, MUS, FLY, spawnVisitor: k => spawnVisitor(k), startQuiet: q => startQuiet(q), activityText: () => activityText() };
 // 부팅
 $('#logoImg').src = portrait(SPECIES_BY_ID.neolj, { w: 48, h: 36 });
 applyIcons();
