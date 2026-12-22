@@ -326,7 +326,7 @@ function drawMantis(B, sp, o) {
 
   // 나이에 따른 비율
   const young = (4 - st) / 4; // 1 → 아기
-  const headR = P.headR * 1.28 * (1 + young * 0.3), eyeR = P.eyeR * 1.5 * (1 + young * 0.3);
+  const headR = P.headR * (1.34 + young * 0.32), eyeR = P.eyeR * (1.16 + young * 0.79), femW = P.femW * (1.26 - young * 0.26), detail = s > 0.42;
   const legK = 1.22 + young * 0.1;
   const breath = o.noAnim ? 0 : Math.sin(t * 2.2) * 0.04;
   const sway = o.noAnim ? 0 : Math.sin(t * 1.15) * 1.1 * (o.walking ? 0.4 : 1) * (1 - (o.strike || 0));
@@ -337,7 +337,7 @@ function drawMantis(B, sp, o) {
   let thA = lerp(lerp(P.thAng, 68, alert), 19, rest);
   thA = lerp(thA, 24, strike); thA = lerp(thA, 62, hold); thA = lerp(thA, 18, drink); thA = lerp(thA, 64, disp);
   thA = thA * D2R;
-  const bodyH = P.bodyH * legK * (1 + alert * 0.07 - rest * 0.17);
+  const bodyH = P.bodyH * legK * (adult ? 1.34 : sub ? 1.14 : 1) * (1 + alert * 0.07 - rest * 0.17);
   const M = [sway * 0.3, -bodyH + (o.walking ? Math.sin(o.walk * 2) * 0.4 : 0)];
   const thD = [Math.cos(-thA), Math.sin(-thA)];
   const thPerpDn = [-thD[1], thD[0]]; // 아래쪽 수직
@@ -352,14 +352,15 @@ function drawMantis(B, sp, o) {
     const sn = Math.sin(w + ph);
     return [bx + sn * 3.2, -Math.max(0, Math.cos(w + ph)) * 2.2];
   };
-  const legW = P.legW * 0.85;
+  const legW = P.legW * 0.85, thighK = 1.7 - young * 0.5;
   const drawLeg = (hip, ft, nom, cBase, cSh, lobe, near) => {
     const d0 = Math.hypot(nom[0] - hip[0], nom[1] - hip[1]);
     const a = d0 * 0.58, b = d0 * 0.6;
     const k = ik(hip[0], hip[1], ft[0], ft[1], a, b);
-    if (near) { cap(hip, k, legW * 1.15 + OL, legW + OL, dark(cBase, 0.6)); cap(k, ft, legW + OL, legW * 0.75 + OL, dark(cBase, 0.6)); }
-    cap(hip, k, legW * 1.15, legW, cBase);
-    cap(k, ft, legW, legW * 0.75, cBase);
+    if (near) { cap(hip, k, legW * thighK + OL, legW + OL, dark(cBase, 0.6)); cap(k, ft, legW + OL, legW * 0.75 + OL, dark(cBase, 0.6)); }
+    cap(hip, k, legW * thighK, legW, cBase);
+    cap(k, ft, legW, legW * 0.75, near ? cSh : cBase);
+    if (near && detail) { ln([hip[0], hip[1] - legW * 0.8], [k[0], k[1] - legW * 0.4], C.l); dot(k, C.l); }
     const tar = [ft[0] + (ft[0] > hip[0] ? 2.2 : -2.2), ft[1]];
     ln(ft, tar, cSh);
     if (lobe) {
@@ -400,9 +401,9 @@ function drawMantis(B, sp, o) {
   }
 
   // ----- 먼 쪽 다리 -----
-  const fM = 15 * legK * legL / 25 / 1.22, fH = -23 * legK * legL / 25 / 1.22;
-  drawLeg(add(hipM, [-0.8, -0.6]), foot(fM * 0.75, Math.PI), [fM * 0.75, 0], C.far, C.farS, petal * 0.85);
-  drawLeg(add(hipH, [-0.8, -0.6]), foot(fH * 0.8, 0), [fH * 0.8, 0], C.far, C.farS, petal * 0.85);
+  const fM = (adult ? 17 : 15) * legK * legL / 25 / 1.22, fH = (adult ? -27 : -23) * legK * legL / 25 / 1.22;
+  drawLeg(add(hipM, [-0.8, -0.6]), foot(fM * 0.62, Math.PI), [fM * 0.62, 0], C.far, C.farS, petal * 0.85);
+  drawLeg(add(hipH, [-0.8, -0.6]), foot(fH * 0.68, 0), [fH * 0.68, 0], C.far, C.farS, petal * 0.85);
 
   // ----- 앞다리(낫) 계산 -----
   const poseAng = (rest, sk, hd, gr, dk, dp) => {
@@ -420,22 +421,23 @@ function drawMantis(B, sp, o) {
     const K3 = add(K2, dirv(tbA + dA), P.tib);
     const box = F.has('boxing') ? C.raw.box : null;
     // 코사(밑마디)
-    tube(base, K1, P.femW * 0.85, P.femW * 0.7, cBase, cSh, near ? cLi : null, near);
+    tube(base, K1, femW * 0.85, femW * 0.7, cBase, cSh, near ? cLi : null, near);
     if (near && F.has('coxaSpot') && C.raw.coxa) {
       const m = [(base[0] + K1[0]) / 2, (base[1] + K1[1]) / 2];
-      cir(m, P.femW * 0.75, C.raw.coxa);
-      if (C.raw.coxa2) cir(m, P.femW * 0.32, C.raw.coxa2);
+      cir(m, femW * 0.75, C.raw.coxa);
+      if (C.raw.coxa2) cir(m, femW * 0.32, C.raw.coxa2);
     }
     if (petal && near && sp.shape === 'flower') ell(add(K1, [0, 0]), petal * 0.5, petal * 0.35, cxA, cBase);
     // 넓적다리 (가시 포함)
-    tube(K1, K2, P.femW * 0.85, P.femW, box || (near ? light(cBase, 0.12) : cBase), box ? dark(box, 0.3) : cSh, near ? (box ? light(box, 0.3) : cLi) : null, near);
+    tube(K1, K2, femW * 0.85, femW, box || (near ? light(cBase, 0.12) : cBase), box ? dark(box, 0.3) : cSh, near ? (box ? light(box, 0.3) : cLi) : null, near);
     if (near && s > 0.35) {
       const pd = dirv(fmA + Math.PI / 2);
-      for (let i = 1; i <= 3; i++) dot(add(add(K1, [K2[0] - K1[0], K2[1] - K1[1]], i / 4.2), pd, P.femW + 0.9), C.l);
+      const ns = s > 0.6 ? 5 : 3; for (let i = 1; i <= ns; i++) { const q = add(K1, [K2[0] - K1[0], K2[1] - K1[1]], i / (ns + 0.7)); ln(add(q, pd, femW * 0.8), add(q, pd, femW + 1.3 + (i % 2) * 0.8), i % 2 ? C.l : light(cBase, 0.25)); }
+      if (detail) { const q = add(K1, [K2[0] - K1[0], K2[1] - K1[1]], 0.3); ln(q, add(q, [K2[0] - K1[0], K2[1] - K1[1]], 0.5), cSh); }
     }
     // 종아리 + 발톱
-    if (near) cap(K2, K3, P.femW * 0.55 + OL, P.femW * 0.35 + OL, dark(cBase, 0.62));
-    cap(K2, K3, P.femW * 0.55, P.femW * 0.35, box || cBase);
+    if (near) cap(K2, K3, femW * 0.55 + OL, femW * 0.35 + OL, dark(cBase, 0.62));
+    cap(K2, K3, femW * 0.55, femW * 0.35, box || cBase);
     const hook = add(K3, dirv(tbA + 2.1), 1.6);
     ln(K3, hook, cSh);
     return { K1, K2, K3 };
@@ -445,7 +447,7 @@ function drawMantis(B, sp, o) {
   // ----- 배 -----
   const nSeg = 6;
   const curl = adult ? -0.01 : sub ? 0.05 : 0.22 + young * 0.06;
-  let ang = Math.PI - 0.08 + (adult ? 0 : 0.1);
+  let ang = Math.PI - 0.08 + (adult ? 0.24 - rest * 0.1 : 0.1);
   const abdLen = P.abdLen * (1 - young * 0.12), segL = abdLen / nSeg;
   const prof = [0.62, 0.86, 1, 0.98, 0.82, 0.5];
   const abdPts = [add(M, [0.5, 0.3])];
@@ -453,7 +455,7 @@ function drawMantis(B, sp, o) {
     ang += curl;
     abdPts.push(add(abdPts[i], dirv(ang), segL));
   }
-  const abdW = P.abdW * (1 + breath) * (sp.shape === 'ant' && !adult ? 1.15 : 1);
+  const abdW = P.abdW * (adult ? (P.abdW < 7 ? 1.26 : 1.1) : 1) * (1 + breath) * (sp.shape === 'ant' && !adult ? 1.15 : 1);
   if (F.has('lobes')) {
     for (let i = 1; i < nSeg; i++) {
       const p = abdPts[i], q = abdPts[i + 1];
@@ -476,6 +478,7 @@ function drawMantis(B, sp, o) {
     }
   }
   const abdEnd = abdPts[nSeg];
+  if (adult && detail) for (let i = 1; i < nSeg; i++) { const p = abdPts[i], q = abdPts[i + 1], a2 = Math.atan2(q[1] - p[1], q[0] - p[0]) - Math.PI / 2, rr = abdW * prof[i]; ln(add(p, dirv(a2), rr * 0.3), add(p, dirv(a2), rr * 0.92), dark(C.b, 0.42)); }
   if (F.has('mottle') && !adult) for (let i = 0; i < 6; i++) { const m = P.mot[i]; const k = Math.floor(m[0] * nSeg); dot(add(abdPts[k], [0, m[1] * abdW * 0.5]), C.raw.mot || C.s); }
 
   // ----- 날개 -----
@@ -493,6 +496,11 @@ function drawMantis(B, sp, o) {
         // 하이라이트와 맥
         ell(add(add(ctr, wpUp, wr * 0.45), [0, -0.3]), wl * 0.4, wr * 0.22, wa, C.wl);
         ln(add(wingBase, wd, 3), add(ctr, wd, wl * 0.44), C.ws);
+        if (adult && detail && wl * s > 20) {
+          ln(add(add(wingBase, wd, wl * 0.08), wpUp, wr * 0.95), add(add(wingBase, wd, wl * 0.78), wpUp, wr * 0.86), dark(C.w, 0.18));
+          ln(add(add(wingBase, wd, wl * 0.2), wpUp, -wr * 0.22), add(add(wingBase, wd, wl * 0.93), wpUp, -wr * 0.02), C.ws);
+          for (let i = 0; i < 6; i++) { const b = add(add(wingBase, wd, wl * (0.24 + i * 0.115)), wpUp, wr * 0.42); ln(b, add(add(b, wd, wl * 0.05), wpUp, -wr * 0.4), i % 2 ? C.ws : C.wl); }
+        }
         if (F.has('wingVeins')) for (let i = 1; i < 5; i++) { const b = add(wingBase, wd, wl * i / 5.2); ln(b, add(add(b, wd, wl * 0.12), wpUp, -wr * 0.8), C.ws); }
         if (F.has('wingEdge')) cap(add(add(wingBase, wd, 2), wpUp, -wr * 0.55), add(add(wingBase, wd, wl * 0.92), wpUp, -wr * 0.25), 0.9, 0.6, C.a);
         if (F.has('stigma')) cir(add(add(wingBase, wd, wl * 0.36), wpUp, wr * 0.2), 1.3, '#fbfbf2');
@@ -505,6 +513,16 @@ function drawMantis(B, sp, o) {
         if (F.has('mottle')) for (const m of P.mot) dot(add(add(wingBase, wd, wl * (0.12 + m[0] * 0.8)), wpUp, m[1] * wr * 0.75), m[2] > 0.5 && C.raw.mot2 ? C.raw.mot2 : (C.raw.mot || C.ws));
       }
     }
+  }
+
+  // ----- 번식 무늬 (v4.0) -----
+  if (sp.pat && !o.silhouette) {
+    const a0 = add(M, [-2, -1]), e0 = abdEnd, wa = Math.atan2(e0[1] - a0[1], e0[0] - a0[0]), wd = dirv(wa), up = dirv(wa - Math.PI / 2), LL = Math.hypot(e0[0] - a0[0], e0[1] - a0[1]), rr = abdW * 0.75;
+    const at = (u, v) => add(add(a0, wd, LL * u), up, v * rr), hi = '#fff7c8', dk = dark(C.w, 0.62);
+    if (sp.pat === 1) for (const [u, v] of [[0.26, 0.42], [0.5, 0.1], [0.73, 0.4], [0.88, 0]]) { const q = at(u, v); cir(q, 1.7, '#ffd84a'); dot(q, hi); if (detail) { const k = 2.6; ln(add(q, [-k, 0]), add(q, [k, 0]), '#ffd84a'); ln(add(q, [0, -k]), add(q, [0, k]), '#ffd84a'); dot(q, '#ffffff'); } }
+    else if (sp.pat === 2) for (let i = 0; i < 6; i++) { const u = 0.14 + i * 0.145; poly([at(u, 1), at(u + 0.065, 1), at(u + 0.03, i % 2 ? -0.55 : -0.2)], dk); }
+    else if (sp.pat === 3) { const q = at(0.5, 0.18); cir(q, rr * 0.62, '#f4f0ff'); cir(add(q, [rr * 0.3, -rr * 0.18]), rr * 0.5, dark(C.w, 0.35)); for (const [u, v] of [[0.24, 0.3], [0.78, 0.25]]) dot(at(u, v), '#ffffff'); }
+    else if (sp.pat === 4) { const g = ['#6a4ae0', '#3a78f0', '#e05ad0', '#ffffff', '#8ae8ff']; for (let i = 0; i < 5; i++) ell(at(0.2 + i * 0.16, 0.15 + Math.sin(i * 2) * 0.3), LL * 0.1, rr * 0.42, wa, g[i % 3]); for (let i = 0; i < 12; i++) { const m = P.mot[i]; dot(at(0.12 + m[0] * 0.8, m[1] * 0.8), g[3 + (i & 1)]); } }
   }
 
   // ----- 가까운 쪽 다리 -----
@@ -528,10 +546,12 @@ function drawMantis(B, sp, o) {
       ell(add(sc, thPerpDn, -sw * 0.45), thLen * 0.36, sw * 0.25, -thA, C.l);
     }
   }
+  if (detail) { const q = add(M, thD, thLen * 0.74); ell(q, thLen * 0.2, P.thW * 1.42 + OL, -thA, dark(C.b, 0.62)); }
   tube(M, Pend, P.thW * 1.15, P.thW * 0.85, C.b, C.s, C.l, true);
+  if (detail) { const q = add(M, thD, thLen * 0.74); ell(q, thLen * 0.19, P.thW * 1.36, -thA, C.s); ell(add(q, [0, -0.7]), thLen * 0.17, P.thW * 1.08, -thA, C.b); ln(add(add(M, thD, thLen * 0.12), thPerpDn, -P.thW * 0.3), add(add(M, thD, thLen * 0.94), thPerpDn, -P.thW * 0.3), C.l); }
   if (F.has('stripe')) ln(add(M, thPerpDn, -P.thW * 0.4), add(Pend, thPerpDn, -P.thW * 0.3), C.a);
   if (F.has('spikes') && s > 0.4) for (let i = 1; i <= 4; i++) dot(add(add(M, thD, thLen * i / 5), thPerpDn, -P.thW - 1.1), C.l);
-  if (F.has('chest') && C.raw.chest) cir(add(coxaBase, thPerpDn, P.thW * 0.6), P.femW * 0.6, C.raw.chest);
+  if (F.has('chest') && C.raw.chest) cir(add(coxaBase, thPerpDn, P.thW * 0.6), femW * 0.6, C.raw.chest);
   if (F.has('mottle') && thLen * s > 12) for (let i = 0; i < 4; i++) dot(add(M, thD, thLen * (0.2 + P.mot[i][0] * 0.7)), C.raw.mot || C.s);
 
   // ----- 머리 -----
@@ -566,7 +586,7 @@ function drawMantis(B, sp, o) {
   if (F.has('crown')) for (let i = -1; i <= 1; i++) { const b = add(top, dirv(hA), i * 1.4); poly([add(b, dirv(hA), -0.9), add(b, dirv(hA), 0.9), add(b, dirv(hA - Math.PI / 2 + i * 0.3), 3.2)], C.s); }
 
   // 더듬이
-  const antL = P.ant * (0.7 + st * 0.075);
+  const antL = P.ant * (0.72 + st * 0.13);
   const antSw = o.noAnim ? 0 : Math.sin(t * 1.7) * 0.12;
   const antBase = HH(headR * 0.15, -headR * 0.55);
   for (const k of [0, 1]) {
@@ -596,20 +616,27 @@ function drawMantis(B, sp, o) {
     }
     B.px(c0[0], c0[1] + R * 0.8, col(C.s));
   } else {
-    // 옆모습
-    ell(Hc, headR * 0.95 + OL, headR * 0.78 + OL, hA, dark(C.b, 0.62));
-    ell(Hc, headR * 0.95, headR * 0.78, hA, C.s);
-    ell(add(Hc, [0, -0.5]), headR * 0.86, headR * 0.68, hA, C.b);
-    // 입
-    poly([HH(-headR * 0.2, headR * 0.35), HH(headR * 0.55, headR * 0.25), HH(headR * 0.25, headR * (1.25 + (hold ? Math.sin(t * 14) * 0.15 : 0)))], C.s);
+    // 옆모습 (v4.0: 정수리-눈-뾰족한 입으로 이어지는 쐐기꼴. 어릴수록 둥글게)
+    const wg = (k, dy) => [[-0.86, -0.42], [-0.35, -0.86], [0.42, -0.92], [0.98, -0.42], [0.9, 0.28], [0.52, 1.2 + (hold ? Math.sin(t * 14) * 0.15 : 0)], [0.08, 1.16], [-0.5, 0.42]].map(([u, v]) => { const q = HH(headR * u * k, headR * v * k); return [q[0], q[1] + dy]; });
+    if (young > 0.4 || !detail) {
+      ell(Hc, headR * 0.95 + OL, headR * 0.78 + OL, hA, dark(C.b, 0.62));
+      ell(Hc, headR * 0.95, headR * 0.78, hA, C.s);
+      ell(add(Hc, [0, -0.5]), headR * 0.86, headR * 0.68, hA, C.b);
+      poly([HH(-headR * 0.2, headR * 0.35), HH(headR * 0.55, headR * 0.25), HH(headR * 0.25, headR * (1.25 + (hold ? Math.sin(t * 14) * 0.15 : 0)))], C.s);
+    } else {
+      poly(wg(1 + OL / headR, 0), dark(C.b, 0.62)); poly(wg(1, 0), C.s); poly(wg(0.86, -0.5), C.b);
+      ln(HH(-headR * 0.5, -headR * 0.55), HH(headR * 0.3, -headR * 0.74), C.l);
+      ln(HH(headR * 0.12, headR * 0.86), HH(headR * 0.62, headR * 0.8), dark(C.b, 0.5));
+    }
     // 눈
     const ep = HH(headR * 0.4, -headR * 0.38);
     if (F.has('hornEyes') || F.has('coneEyes')) {
       const hornL = F.has('hornEyes') ? eyeR * 1.6 : eyeR * 1.0;
       poly([add(ep, dirv(hA), -eyeR * 0.8), add(ep, dirv(hA), eyeR * 0.8), add(ep, dirv(hA - Math.PI / 2 - 0.2), eyeR + hornL)], F.has('hornEyes') ? C.s : eyeC);
     }
-    cir(ep, eyeR + OL, dark(eyeC, 0.55));
-    cir(ep, eyeR, eyeC);
+    const tall = young > 0.4 ? 1 : 1.18;
+    ell(ep, eyeR + OL, eyeR * tall + OL, hA, dark(eyeC, 0.6));
+    ell(ep, eyeR, eyeR * tall, hA, dark(eyeC, 0.16)); ell(add(ep, [-0.2, -0.5]), eyeR * 0.86, eyeR * tall * 0.8, hA, eyeC);
     if (eyeR * s > 2.2) cir(add(ep, [-eyeR * 0.3, -eyeR * 0.35]), eyeR * 0.3, C.el); else dot(add(ep, [-eyeR * 0.35, -eyeR * 0.45]), C.el);
     if (eyeR * s > 1.4) cir(add(ep, dirv(hA), eyeR * 0.25), Math.max(0.55 / s, eyeR * 0.22), C.pupil);
   }
@@ -688,7 +715,7 @@ function drawPrey(B, type, x, y, t, flip, scale = 1) {
 // ---------- 초상화(카드용) 캐시 ----------
 const PORTRAITS = new Map();
 function portrait(sp, opts = {}) {
-  const key = sp.id + ":"+(sp.dye||0)+":" + (opts.shiny ? '*' : '') + (opts.silhouette ? '?' : '') + (opts.stage ?? 4) + (opts.w || 120);
+  const key = sp.id + ":"+(sp.dye||0)+":"+(sp.pat||0)+":" + (opts.shiny ? '*' : '') + (opts.silhouette ? '?' : '') + (opts.stage ?? 4) + (opts.w || 120);
   if (PORTRAITS.has(key)) return PORTRAITS.get(key);
   const W = opts.w || 120, H = opts.h || 90;
   const o = { ox: 150, oy: 170, size: 80, flip: 1, stage: opts.stage ?? 4, t: 0, noAnim: true, shiny: opts.shiny, silhouette: opts.silhouette ? '#2c2438' : null };

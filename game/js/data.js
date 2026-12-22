@@ -276,6 +276,9 @@ const MISSION_POOL = [
   { id: 'catchBig', text: '나방이나 메뚜기 {n}번 잡기', n: [1, 2], reward: 40 },
   { id: 'egg', text: '알집 {n}번 열기', n: [1, 2], reward: 50 },
   { id: 'drink', text: '사마귀가 물 {n}번 마시기', n: [2, 4], reward: 20 },
+  { id: 'decor', text: '장식과 노는 모습 {n}번 보기', n: [1, 2, 3], reward: 30 },
+  { id: 'explore', text: '탐험 {n}번 다녀오기', n: [1, 2], reward: 30 },
+  { id: 'ambush', text: '완벽한 매복 {n}번 성공시키기', n: [1, 2], reward: 40 },
   { id: 'photo', text: '먹거나 위협할 때 사진 {n}장 찍기', n: [1, 2], reward: 25 },
 ];
 
